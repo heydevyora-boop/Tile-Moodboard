@@ -266,3 +266,56 @@ export async function readGoogleSheet() {
     },
   );
 }
+
+/* ============================================================
+   CASA_PUSH -- rows handed directly by the CASA backend, over
+   HTTP, never a file. See server/routes/casaIntegration.mjs.
+   ============================================================ */
+
+const CASA_PUSH_LIMITS = { maxRows: 5000 };
+
+/** The same idea as a file's sha256, over the row payload instead
+ *  of file bytes -- a repeated push of the identical rows hashes
+ *  identically, which is what makes it recognisable as a repeat.
+ *  Row order matters (two orderings of the same rows are, for this
+ *  purpose, two different payloads); CASA's own builder is
+ *  expected to emit rows in a stable order, same as a spreadsheet
+ *  always has one. */
+export function fingerprintCasaRows(rows) {
+  return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+}
+
+/**
+ * Shapes CASA's rows into the same { sheetName, headers, rows,
+ * sourceRowsExpected, fingerprint } contract readUpload()/
+ * readGoogleSheet() already produce, so engine.prepare() does not
+ * need to know this source has no file behind it at all. Every
+ * row is a plain object keyed by the same column names
+ * MASTER_COLUMNS uses (mapMasterRow() reads row['Brand'] etc.
+ * regardless of where the object came from) -- CASA sends exactly
+ * the subset of those columns its own data actually has.
+ */
+export function readCasaPush(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new AppError('At least one product row is required.', { status: 422, code: 'NO_ROWS' });
+  }
+  if (rows.length > CASA_PUSH_LIMITS.maxRows) {
+    throw new AppError(
+      'At most ' + CASA_PUSH_LIMITS.maxRows + ' rows per push (' + rows.length + ' were sent).',
+      { status: 422, code: 'TOO_MANY_ROWS' },
+    );
+  }
+  for (const row of rows) {
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) {
+      throw new AppError('Every row must be an object of column name to value.', { status: 422, code: 'INVALID_ROW' });
+    }
+  }
+
+  return {
+    sheetName: 'CASA_PUSH',
+    headers: [...new Set(rows.flatMap((r) => Object.keys(r)))],
+    rows: rows.map((data, i) => ({ sourceRowNumber: i + 1, data })),
+    sourceRowsExpected: rows.length,
+    fingerprint: fingerprintCasaRows(rows),
+  };
+}

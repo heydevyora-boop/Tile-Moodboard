@@ -554,6 +554,85 @@ async function main() {
     emptyRes.status === 200 && Array.isArray(emptyJson.data) && emptyJson.data.length === 0, emptyJson);
 
   delete process.env.CASA_INTEGRATION_API_KEY;
+
+  console.log('\n19. the CASA -> ERP Product Master import (step 11)');
+
+  check('19a. unconfigured: /import is gated exactly like the rest of this router, refused with no key',
+    (await fetch(BASE + '/api/v1/integrations/casa/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: [{ Brand: 'X' }] }),
+    })).status === 403);
+
+  process.env.CASA_INTEGRATION_API_KEY = 'test-only-casa-key-for-api-v1-suite';
+  const importKeyHeader = { 'x-casa-key': process.env.CASA_INTEGRATION_API_KEY, 'Content-Type': 'application/json' };
+
+  check('19b. configured: the wrong key is refused',
+    (await fetch(BASE + '/api/v1/integrations/casa/import', {
+      method: 'POST', headers: { ...importKeyHeader, 'x-casa-key': 'not-the-right-key' }, body: JSON.stringify({ rows: [{ Brand: 'X' }] }),
+    })).status === 403);
+
+  check('19c. an empty rows array is a validation error, not an empty import',
+    (await fetch(BASE + '/api/v1/integrations/casa/import', {
+      method: 'POST', headers: importKeyHeader, body: JSON.stringify({ rows: [] }),
+    })).status === 422);
+
+  const freshBrand = 'CASA Push Brand ' + Date.now();
+  const validRow = {
+    Brand: freshBrand, Collection: 'CASA Push Collection', 'Product Name': 'CASA Push Tile',
+    'SKU / Product Code': 'CASAPUSH-' + Date.now(), Dimensions: '600x600mm', Thickness: '9.5',
+    'Resolved Finish': 'Matte', 'AI Color': 'Grey', 'Floor / Wall': 'Floor',
+  };
+  const incompleteRow = { Brand: freshBrand, 'Product Name': 'CASA Push Incomplete Tile' }; // no size -- INCOMPLETE, not a crash
+
+  const importRes = await fetch(BASE + '/api/v1/integrations/casa/import', {
+    method: 'POST', headers: importKeyHeader, body: JSON.stringify({ rows: [validRow, incompleteRow] }),
+  });
+  const importJson = await importRes.json();
+  check('19d. a mixed batch answers 201 in the ordinary v1 envelope, not idempotent on first send',
+    importRes.status === 201 && importJson.success === true && importJson.data.idempotent === false, importJson);
+  check('19e. the valid row imports; the incomplete one is reported, never silently dropped or forced through',
+    importJson.data.rows.find((r) => r.sourceRowNumber === 1)?.status === 'IMPORTED'
+    && importJson.data.rows.find((r) => r.sourceRowNumber === 2)?.status === 'INCOMPLETE'
+    && importJson.data.rows.find((r) => r.sourceRowNumber === 2)?.errors.length > 0,
+    importJson.data.rows);
+  check('19f. the batch is CASA_PUSH, and counts agree with the rows underneath (no drift)',
+    importJson.data.batch.sourceType === 'CASA_PUSH' && importJson.data.batch.verification.counts_agree === true,
+    importJson.data.batch);
+
+  const importedProductId = importJson.data.rows.find((r) => r.sourceRowNumber === 1)?.productId;
+  const importedProduct = (await call('GET', '/products/' + importedProductId, { actor: ADMIN })).json.data;
+  check('19g. Brand -> Collection -> ProductLine -> Product/SKU is mapped all the way through',
+    importedProduct.brand?.name === freshBrand
+    // "productHead" is this detail route's own name for Collection
+    // (the Stage-1 rename kept the legacy field name here).
+    && importedProduct.productHead?.name === 'CASA Push Collection'
+    && importedProduct.productLine?.id
+    && importedProduct.sku === validRow['SKU / Product Code'],
+    importedProduct);
+
+  const balanceAfterImport = (await call('GET', '/inventory?search=' + encodeURIComponent(validRow['SKU / Product Code']), { actor: ADMIN })).json.data;
+  check('19h. importing a product posts NO stock -- no inventory balance row exists for it at all',
+    balanceAfterImport.length === 0, balanceAfterImport);
+
+  const repeatRes = await fetch(BASE + '/api/v1/integrations/casa/import', {
+    method: 'POST', headers: importKeyHeader, body: JSON.stringify({ rows: [validRow, incompleteRow] }),
+  });
+  const repeatJson = await repeatRes.json();
+  check('19i. the EXACT same payload sent again is idempotent -- the same batch, not a second import',
+    repeatRes.status === 200 && repeatJson.data.idempotent === true && repeatJson.data.batch.id === importJson.data.batch.id,
+    repeatJson.data);
+
+  const secondSkuRow = { ...validRow, 'SKU / Product Code': 'CASAPUSH-SECOND-' + Date.now(), 'Product Name': 'CASA Push Tile Two' };
+  const crossBatchRes = await fetch(BASE + '/api/v1/integrations/casa/import', {
+    method: 'POST', headers: importKeyHeader, body: JSON.stringify({ rows: [validRow, secondSkuRow] }),
+  });
+  const crossBatchJson = await crossBatchRes.json();
+  check('19j. a DIFFERENT payload containing the SAME already-imported SKU is caught at row level (not just whole-batch idempotency)',
+    crossBatchJson.data.idempotent === false
+    && crossBatchJson.data.rows.find((r) => r.sourceRowNumber === 1)?.status === 'SKIPPED_EXISTING'
+    && crossBatchJson.data.rows.find((r) => r.sourceRowNumber === 2)?.status === 'IMPORTED',
+    crossBatchJson.data.rows);
+
+  delete process.env.CASA_INTEGRATION_API_KEY;
 }
 
 try {

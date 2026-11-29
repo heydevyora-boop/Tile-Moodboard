@@ -1,11 +1,12 @@
 import { prisma } from '../../db/client.mjs';
 import { mapMasterRow, inferCategoryCode, FIELDS_ABSENT_FROM_SOURCE } from './mapping.mjs';
 import { rowFingerprint, classify } from './duplicates.mjs';
-import { readUpload, describeHeaders, readGoogleSheet, googleSheetsConfig } from './sources.mjs';
+import { readUpload, describeHeaders, readGoogleSheet, googleSheetsConfig, readCasaPush } from './sources.mjs';
 import { validateProduct } from '../services/productRules.mjs';
 import * as productService from '../services/product.service.mjs';
 import * as brandService from '../services/brand.service.mjs';
 import * as productLineService from '../services/productLine.service.mjs';
+import * as productHeadService from '../services/productHead.service.mjs';
 import { record } from '../services/audit.mjs';
 import { nextDocumentNumber } from '../../db/stock.mjs';
 import { AppError, NotFoundError } from '../errors.mjs';
@@ -53,10 +54,12 @@ const FINAL_STATUS_COUNTER = {
  * Create a batch, read the source, map, validate and classify
  * every row. Writes nothing to the Product Master.
  */
-export async function prepare({ sourceType, buffer, filename, sheetName }, actor) {
+export async function prepare({ sourceType, buffer, filename, sheetName, rows: casaRows }, actor) {
   const source = sourceType === 'GOOGLE_SHEETS'
     ? await readGoogleSheet()                 // throws: not verified
-    : await readUpload(buffer, filename, sheetName);
+    : sourceType === 'CASA_PUSH'
+      ? readCasaPush(casaRows)
+      : await readUpload(buffer, filename, sheetName);
 
   const batchNo = await nextDocumentNumber('IMPORT_BATCH');
 
@@ -64,7 +67,7 @@ export async function prepare({ sourceType, buffer, filename, sheetName }, actor
     data: {
       batchNo,
       sourceType,
-      sourceRef: filename ?? googleSheetsConfig().spreadsheetId ?? 'unknown',
+      sourceRef: filename ?? (sourceType === 'CASA_PUSH' ? 'CASA backend push' : googleSheetsConfig().spreadsheetId ?? 'unknown'),
       sourceSheet: source.sheetName,
       sourceFingerprint: source.fingerprint,
       sourceRowsExpected: source.sourceRowsExpected,
@@ -451,12 +454,35 @@ async function importOneRow(row, actor) {
     throw new AppError('No ERP category matches "' + categoryCode + '".', { status: 422, code: 'NO_CATEGORY' });
   }
 
-  /* THE PRODUCT HEAD IS LEFT UNSET, deliberately. The source's
-     "Catalog" is the PDF a product was found in, not a series: a
-     PDF may hold several series and a series may span PDFs.
-     Assigning one from it would scatter variants across heads
-     that do not exist, which is exactly the mistake the hierarchy
-     is built to prevent. A person assigns it afterwards. */
+  /* THE PRODUCT HEAD (Collection) IS LEFT UNSET BY DEFAULT,
+     deliberately. The raw catalogue pipeline's "Catalog" is the
+     PDF a product was found in, not a series: a PDF may hold
+     several series and a series may span PDFs. Assigning one from
+     it would scatter variants across heads that do not exist,
+     which is exactly the mistake the hierarchy is built to
+     prevent. A person assigns it afterwards.
+
+     The ONE exception: mapped.collectionName, which mapMasterRow()
+     only ever sets from a source that actually states a real
+     Collection -- CASA_PUSH rows, built from CASA's own already-
+     curated Brand -> Collection -> Product hierarchy, never a
+     guess from a PDF name. Found or created exactly like the
+     brand above (confirmDistinct: the import preview is where a
+     near-miss judgement belongs), and only used when creating a
+     NEW product line -- an existing one's own Collection is never
+     silently overwritten. */
+  let collection = null;
+  if (mapped.collectionName) {
+    collection = await prisma.collection.findFirst({
+      where: { brandId: brand.id, name: { equals: mapped.collectionName, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (!collection) {
+      collection = await productHeadService.create({
+        name: mapped.collectionName, brandId: brand.id, categoryId: category.id, confirmDistinct: true,
+      }, actor);
+    }
+  }
 
   /* THE PRODUCT (the hierarchy level above a variant) IS
      RESOLVED, not left unset -- unlike the head, this one the
@@ -475,7 +501,14 @@ async function importOneRow(row, actor) {
   });
   if (!productLine) {
     productLine = await productLineService.create({
-      name: mapped.name, brandId: brand.id, categoryId: category.id, confirmDistinct: true,
+      name: mapped.name, brandId: brand.id, categoryId: category.id,
+      // Only set on a brand-new line; an existing one keeps
+      // whatever Collection it already has. productService.create()
+      // below inherits a variant's own collectionId from this
+      // field automatically (see product.service.mjs), so nothing
+      // further is needed to carry it onto the product itself.
+      collectionId: collection?.id ?? undefined,
+      confirmDistinct: true,
     }, actor);
   }
 
@@ -670,7 +703,15 @@ export async function getBatch(batchId) {
     ...shapeBatch(batch),
     // Recomputed from the rows, beside the stored counters, so a
     // drift between the two is visible rather than trusted away.
-    verification: check ?? null,
+    //
+    // actual_rows is a Postgres COUNT(*), which node-postgres hands
+    // back as a BigInt (pre-existing: every caller of getBatch()
+    // eventually reaches res.json(), which throws on a bare BigInt
+    // -- "Do not know how to serialize a BigInt" -- so this was
+    // never actually reachable over HTTP until something exercised
+    // it; converted here, once, rather than in every caller. Never
+    // near Number.MAX_SAFE_INTEGER for a batch's own row count.
+    verification: check ? { ...check, actual_rows: Number(check.actual_rows) } : null,
   };
 }
 

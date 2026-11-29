@@ -1,17 +1,24 @@
-# Step 9/10 — CASA Backend Integration (CASA reads the ERP)
+# Step 9/10/11 — CASA Backend Integration
 
-Status: **implemented**, server-to-server only. This is the opposite
-direction from `docs/ERP_SYNC_CONTRACT.md` (which describes a
-*future* ERP consuming CASA's feed): here, **CASA's own backend**
-calls **into the ERP's `/api/v1`**. Step 9 built a read-only
-reconciliation preview (§1-8 below); Step 10 (§9) adds the website's
-live stock display, on the same client and the same shared secret.
-Per step 9's explicit brief:
+Status: **implemented**, server-to-server only. Steps 9 and 10 are
+the opposite direction from `docs/ERP_SYNC_CONTRACT.md` (which
+describes a *future* ERP consuming CASA's feed): **CASA's own
+backend calls into the ERP's `/api/v1`** to *read* ERP data (a
+read-only reconciliation preview, §1-8, and the website's live
+stock display, §9). **Step 11 (§10) is the first write**: CASA
+pushing its own catalog INTO the ERP's Product Master. All three
+share the same client (`erpClient.service.ts`) and the same shared
+secret. Per step 9's explicit brief, still true for every step
+after it unless a section below says otherwise:
 
-- No website stock display. *(lifted in step 10 — §9 — but every
-  other constraint below still holds for it.)*
+- No website stock display. *(lifted in step 10 — §9.)*
 - No live production migration.
 - No write to either database, ever, from this integration.
+  *(Step 11 — §10 — is the one write this phrase now excludes: it
+  writes to the ERP's own Product Master, through the ERP's own
+  existing Excel Import Engine, with the OWNER's own explicit
+  trigger. It still never writes to CASA's database, and never
+  posts stock on either side.)*
 - No ERP credential reaches a browser.
 - CASA's and the ERP's PostgreSQL databases stay completely
   separate — this integration is HTTP-only, both ways.
@@ -308,3 +315,184 @@ at — can never overwrite a newer render.
   ERP-stock line coexists with every pre-existing assertion (product
   image order, the Surface Archive card's field order, the resolved
   variant's SKU/price/stock sequence) with no uncaught JS error.
+
+## 10. Step 11 — the CASA -> ERP Product Master import
+
+Status: **implemented**. The first write this integration makes
+anywhere — INTO the ERP's own Product Master, through the ERP's
+**existing** Excel Import Engine, reused unchanged. Never a write to
+CASA's database. Never a stock write on either side.
+
+### 10.1 What it added
+
+| Side | New | Purpose |
+|---|---|---|
+| ERP | `CASA_PUSH` member of the `ImportSourceType` enum (additive migration) | a third way rows reach `engine.prepare()`, beside `EXCEL_UPLOAD` and `GOOGLE_SHEETS` |
+| ERP | `readCasaPush()` / `fingerprintCasaRows()` in `server/import/sources.mjs` | shapes CASA's JSON rows into the same `{headers, rows, sourceRowsExpected, fingerprint}` contract the file/sheet adapters already produce |
+| ERP | `collectionName` in `mapMasterRow()` (`mapping.mjs`), and the matching resolve-or-create block in `engine.mjs#importOneRow()` | the one field an Excel/Sheets row never carries (no series signal in the raw pipeline) but a CASA-sourced row can, because CASA already has a real, curated Collection |
+| ERP | `GET /api/v1/integrations/casa/stock`'s sibling, `POST /api/v1/integrations/casa/import` | the inbound route itself — same `requireCasaKey` gate, documented in full in `erp/docs/API_REFERENCE.md` §6.14 |
+| CASA | `pushErpImportRows()` in `erpClient.service.ts` | the one new outbound call; shares the existing GET helper's retry/timeout logic, extended to also support a POST body |
+| CASA | `src/services/erpImportRows.service.ts` | reads CASA's own Brand → Collection → Product → Tile hierarchy and shapes each Tile into a MASTER_COLUMNS-style row — reads only, nothing written |
+| CASA | `POST /api/v1/integrations/erp/product-import` (OWNER-gated) | the explicit, on-demand trigger a person calls |
+
+### 10.2 Why CASA's own database, not a live Google Sheets re-fetch
+
+The architecture line this step was given reads "CASA Google
+Sheets/Excel → CASA Backend → Our ERP API → Our ERP PostgreSQL."
+Inspected before writing anything: there is **no on-demand API
+anywhere** that re-fetches the live Google Sheet as a file — the
+Python `catalog_processor` pipeline (`google_services.py`,
+`google_master_loader.py`) only *writes* to Sheets/Drive during
+extraction, and is explicitly preserved, not touched, by this step.
+
+What the pipeline already does, and still does unchanged, is push
+every extracted tile into CASA's own `Tile` table via its own
+existing, separate sync (`POST /api/v1/catalog-extractor/master-sync`,
+gated by its own `INTERNAL_SYNC_API_KEY` — see
+`backend/src/routes/catalogExtractor.routes.ts`). So "CASA's data"
+for this step is CASA's **own already-synced** Brand → Collection →
+Product → Tile hierarchy — the Sheets/Excel data, having already
+arrived through the preserved pipeline, sitting in CASA's own
+Postgres — not a second, parallel read of the spreadsheet.
+
+### 10.3 Column mapping
+
+`erpImportRows.service.ts#buildErpImportRows()` maps one CASA `Tile`
+to one row, using the exact column names `mapMasterRow()` (ERP)
+already reads from an Excel row — nothing new on the ERP side had to
+learn a second vocabulary:
+
+| CASA source | MASTER-style column sent |
+|---|---|
+| `tile.brand.name` | `Brand` |
+| `tile.product.collection.name` ?? `tile.collection` (free text) | `Collection` *(only set when non-empty — see §10.4)* |
+| `tile.product.name` ?? `tile.name` | `Product Name` |
+| `tile.productCode` | `SKU / Product Code` *(omitted, not null, when absent)* |
+| `tile.size` | `Dimensions` |
+| `tile.thickness` | `Thickness` |
+| `tile.finish` | `Resolved Finish` |
+| `tile.colorTone` | `AI Color` *(the one color-ish fact CASA has; marked the same AI-derived column the raw pipeline already uses for this exact reason)* |
+| `tile.imageUrl`, resolved to an absolute URL | `Drive URL` |
+
+**The one deliberate gap: no Floor/Wall column.** CASA's `Tile`
+model has no such fact (`type`/`bestRoom` describe something else
+entirely), and this step does not invent one. A row with no
+`Floor / Wall` / `Suitable for Wall` / `Suitable for Floor` lands
+`REVIEW_REQUIRED` on the ERP side — the same, unchanged, honest
+handling an ambiguous row from the raw catalogue pipeline already
+gets. In practice, most or all CASA-pushed rows will need a person
+to pick Floor/Wall in the existing ERP import UI before they
+actually import; this is correct, not a bug, and is exactly the
+discipline `mapping.mjs`'s own `FIELDS_ABSENT_FROM_SOURCE` comment
+already states for every other column CASA's catalog cannot
+honestly supply.
+
+### 10.4 Collection — the one new mapping, and why it's safe here
+
+Every other source type that reaches this import engine
+(`EXCEL_UPLOAD`, `GOOGLE_SHEETS`) has no real Collection/series
+signal (`mapping.mjs`'s own comment: "Catalog" in the raw sheet is a
+PDF name, not a series), so the engine has always deliberately left
+a product's Collection for a person to assign after import. CASA's
+own hierarchy is different: it already has a real, human-curated
+Collection above its Products. `CASA_PUSH` rows are therefore the
+one source allowed to state a Collection, and `importOneRow()` only
+uses it when creating a **brand-new** ProductLine — an existing
+one's Collection is never silently overwritten. Nothing about the
+Excel/Sheets path changed: `mapped.collectionName` is simply always
+null for those two source types, exactly as before this step.
+
+### 10.5 Idempotency and duplicate detection
+
+Two layers, doing two different jobs:
+
+- **Batch-level, exact-payload idempotency (new in this step).** The
+  row array is hashed; a repeated push of the identical rows returns
+  the batch the first push already created, never a second one. This
+  is what makes a CASA-side retry (a timeout, say) safe to just
+  retry — see `erpClient.service.ts#pushErpImportRows()`'s own
+  comment on why retrying this particular POST is safe.
+- **Row-level, cross-payload duplicate detection (pre-existing,
+  unchanged).** `duplicates.mjs` matches by the source's own SKU
+  first, then by a content fingerprint (brand + name + size + colour
+  + finish + thickness) against every row ever imported in ANY
+  batch. This is what catches the same product arriving in two
+  *different* pushes — today's catalog vs. last week's — and is
+  exactly what already makes a re-uploaded Excel file idempotent;
+  CASA-sourced rows get it for free, unchanged.
+
+### 10.6 No stock, ever
+
+`engine.mjs#importOneRow()`'s own comment: *"NO STOCK IS MOVED.
+Importing a product says the studio sells it; it says nothing about
+how many are on the shelf."* Nothing in this step's code path calls
+anything in `db/stock.mjs`. Verified directly, both by reading the
+function and by asserting it in both suites below (an inventory
+balance/stock ledger row count taken before and after an import,
+compared).
+
+### 10.7 The trigger
+
+`POST /api/v1/integrations/erp/product-import` (CASA, OWNER-gated).
+Optional JSON body `{brandId?, collectionId?}` to push a scoped
+slice rather than the whole catalog. Always `200` for "nothing to
+push" (`pushed: false`, the ERP is never called) — but a genuine
+`502` if the ERP cannot be reached, **unlike** the read-only preview
+and stock routes, which always answer `200` even when the ERP is
+down. The difference is deliberate: this is an explicit action a
+person triggered expecting a real outcome, not a passive display
+that must never break; folding a failed write into a quiet `200`
+would hide that the push did not happen.
+
+```json
+// POST /api/v1/integrations/erp/product-import
+// Authorization: Bearer <OWNER token>
+{ "brandId": "…" }
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "tileCount": 12, "truncated": false, "pushed": true, "idempotent": false,
+    "batch": { "id": "…", "batchNo": "IMP-2026-0001", "status": "COMPLETED", "counts": { "imported": 11, "incomplete": 1 } },
+    "rows": [ { "sourceRowNumber": 1, "status": "IMPORTED", "sku": "DV-1001", "errors": [] } ]
+  }
+}
+```
+
+### 10.8 Environment variables
+
+**None new.** Step 11 reuses exactly what Steps 9/10 already added:
+`ERP_API_BASE_URL` / `ERP_INTEGRATION_API_KEY` (CASA) paired with
+`CASA_INTEGRATION_API_KEY` (ERP) — the same shared secret, the same
+two names, now also covering this one additional route.
+
+### 10.9 Tests
+
+- `erp/test/api_v1_test.mjs` §19 (10 checks) — gating identical to
+  the sibling routes; an empty `rows` array refused; a mixed batch
+  (one valid row, one incomplete) imports the valid one and reports
+  the other without forcing or dropping it; Brand → Collection →
+  ProductLine → Product/SKU confirmed all the way through via the
+  ERP's own authenticated `GET /products/:id`; zero stock posted;
+  the exact same payload sent twice is idempotent (same batch
+  returned); a *different* payload containing an already-imported
+  SKU is still caught at the row level.
+- `backend/test-scripts/erp_client_unavailable_test.js` §3 — an
+  unconfigured integration never attempts the push.
+- `backend/test-scripts/erp_import_push_test.js` (24 checks) — full
+  end-to-end run against a mock ERP: auth (OWNER only), the happy
+  path with a fully-described tile (every mapped column checked
+  individually, including the absolute image URL and the deliberate
+  absence of any Floor/Wall column), a sparse tile with no product/
+  SKU/collection still builds a safe, incomplete row, a filter
+  matching nothing never calls the ERP at all, zero CASA DB writes
+  in every case, the key never leaked, and the ERP-unreachable case
+  answers a real `5xx` instead of hanging or silently succeeding.
+- Full ERP regression re-run after this step's engine changes:
+  `test:api` (105/105), `test:import` (85/85), `test:product-master`
+  (92/92), `test:hierarchy` (29/29) — confirming the additive
+  Collection-mapping change left the Excel/Sheets path's own,
+  pre-existing behavior (no product head assigned from a PDF name)
+  exactly as it was.
