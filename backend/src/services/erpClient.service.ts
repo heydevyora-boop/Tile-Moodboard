@@ -83,14 +83,21 @@ export function isErpIntegrationConfigured(): boolean {
 }
 
 /**
- * The one place every ERP GET goes through — bounded single retry
- * (network failure only, never for an HTTP error response, which is
- * a deterministic answer retrying cannot change), request timeout,
- * and JSON parsing. Shared by every exported function below so that
- * behavior, not just the API, stays identical between them; each
- * caller still validates the envelope shape it specifically expects.
+ * The one place every ERP request goes through — bounded single
+ * retry (network failure only, never for an HTTP error response,
+ * which is a deterministic answer retrying cannot change), request
+ * timeout, and JSON parsing. Shared by every exported function
+ * below so that behavior, not just the API, stays identical between
+ * them; each caller still validates the envelope shape it
+ * specifically expects. A `jsonBody` makes this a POST (Step 11's
+ * import push); its absence keeps every existing GET caller
+ * unchanged.
  */
-async function requestErpJson(path: string, searchParams: Record<string, string | undefined>): Promise<unknown> {
+async function requestErpJson(
+  path: string,
+  searchParams: Record<string, string | undefined>,
+  jsonBody?: unknown,
+): Promise<unknown> {
   if (!isErpIntegrationConfigured()) {
     throw new ErpUnavailableError(
       'The ERP integration is not configured on this server (ERP_INTEGRATION_API_KEY is unset).',
@@ -109,11 +116,13 @@ async function requestErpJson(path: string, searchParams: Record<string, string 
     try {
       // eslint-disable-next-line no-await-in-loop
       response = await fetch(url.toString(), {
-        method: 'GET',
+        method: jsonBody === undefined ? 'GET' : 'POST',
         headers: {
           Accept: 'application/json',
           'x-casa-key': config.erpIntegration.apiKey as string,
+          ...(jsonBody === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
+        body: jsonBody === undefined ? undefined : JSON.stringify(jsonBody),
         signal: AbortSignal.timeout(config.erpIntegration.timeoutMs),
       });
       break;
@@ -222,6 +231,66 @@ export async function fetchErpStockBySkus(skus: string[]): Promise<ErpStockRow[]
   }
 
   return envelope.data as ErpStockRow[];
+}
+
+/**
+ * Step 11: pushes CASA's catalog rows INTO the ERP's Product
+ * Master, through its existing Excel Import Engine (never a stock
+ * write — the ERP route this calls documents that itself). Each
+ * row is a plain object keyed the same way the ERP's own
+ * MASTER_COLUMNS mapping reads an Excel row (see
+ * erpImportRows.service.ts for how CASA's own Brand/Collection/
+ * Product/Tile data becomes these keys) — CASA sends whichever of
+ * those columns its own data actually has.
+ *
+ * Retrying this POST on a network failure is safe specifically
+ * because the ERP route is idempotent on the exact row payload
+ * (same rows -> same content hash -> the same already-created
+ * batch is returned, nothing re-imported) — the same reasoning
+ * that makes the GET retries above safe, applied to a write only
+ * because this particular write made itself safe to repeat.
+ */
+export interface ErpImportRowResult {
+  sourceRowNumber: number;
+  status: string;
+  classification: string | null;
+  productId: string | null;
+  sku: string | null;
+  brand: string | null;
+  name: string | null;
+  errors: Array<{ field: string; message: string; [key: string]: unknown }>;
+}
+
+export interface ErpImportResult {
+  idempotent: boolean;
+  batch: {
+    id: string;
+    batchNo: string;
+    status: string;
+    counts: Record<string, number>;
+    [key: string]: unknown;
+  };
+  rows: ErpImportRowResult[];
+}
+
+export async function pushErpImportRows(rows: Array<Record<string, unknown>>): Promise<ErpImportResult> {
+  const body = await requestErpJson('/integrations/casa/import', {}, { rows });
+
+  const envelope = body as { success?: boolean; data?: unknown } | null;
+  if (
+    !envelope
+    || envelope.success !== true
+    || typeof envelope.data !== 'object'
+    || envelope.data === null
+    || !Array.isArray((envelope.data as { rows?: unknown }).rows)
+    || typeof (envelope.data as { batch?: unknown }).batch !== 'object'
+  ) {
+    throw new ErpUnavailableError(
+      'The ERP returned a response that does not match the expected import-result shape.',
+    );
+  }
+
+  return envelope.data as ErpImportResult;
 }
 
 /**

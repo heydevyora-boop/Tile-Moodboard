@@ -161,6 +161,13 @@ export function mapMasterRow(row) {
 
     // ── what the ERP needs ─────────────────────────────────
     brandName,
+    // Absent from every MASTER row (see FIELDS_ABSENT_FROM_SOURCE
+    // .productHead above) -- the raw catalogue pipeline has no
+    // series/collection signal, only "Catalog" (a PDF name), which
+    // is not the same thing. Present only for a source that
+    // genuinely states it (Step 11's CASA_PUSH rows, from CASA's
+    // own already-curated Collection), never guessed here.
+    collectionName: clean(row['Collection']),
     name: productName,
     size,
     thicknessMm: num(row['Thickness']),

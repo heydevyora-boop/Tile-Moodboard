@@ -74,6 +74,12 @@ place in §6, not here:
   the same router, `GET /integrations/casa/stock` (§6.14) — the
   batch, SKU-only lookup CASA's catalog pages call per page of tiles
   rendered, gated by the same shared secret as the route above.
+- **Step 11 (CASA -> ERP Product Master import)** added a third
+  route, `POST /integrations/casa/import` (§6.14), and a new
+  `CASA_PUSH` member of the `ImportSourceType` enum — CASA pushing
+  its own catalog through the SAME Excel Import Engine every Excel
+  upload already uses, gated by the same shared secret as the two
+  routes above.
 
 Closing this gap — these additions existed in the code and were
 smoke-tested in `test/api_v1_test.mjs` §1, but were never added to
@@ -673,7 +679,7 @@ system," which nothing in this ERP asks for, and `type=CUSTOMER` or
 `type=SUPPLIER` should be used whenever the caller already knows
 which side it wants.
 
-### 6.14 CASA Integration — new in step 9, extended in step 10
+### 6.14 CASA Integration — new in step 9, extended in steps 10 and 11
 
 The only route in this file that does not speak `x-erp-user` at all.
 It exists so the **CASA De Aurum backend** (a separate Node service,
@@ -703,6 +709,7 @@ unset in any environment the CASA backend has no business reaching.
 |---|---|---|---|---|
 | GET | `/integrations/casa/catalog-feed` | *(shared secret only)* | query: `page?`, `pageSize?` (≤100), `brandId?`, `collectionId?` | page of `{company:{id,name}, collection:{id,name}\|null, productLine:{id,code,name,description,imageUrl}, variants:[{id,sku,finish,size,colour,status,inventory:{onHand,reserved,damaged,inTransit,available}}]}` |
 | GET | `/integrations/casa/stock` | *(shared secret only)* | query: `skus` (comma-separated, ≤200, deduplicated by exact string) | array of `{sku, found: boolean, productId?, status?, totals?: {physical,reserved,damaged,inTransit,available}}` — one row per distinct requested string, always, in the same case it was requested in |
+| POST | `/integrations/casa/import` | *(shared secret only)* | body: `{rows: [{<MASTER_COLUMNS-style key>: value, ...}, ...]}` (1-5000 rows) | `{idempotent: boolean, batch: {...}, rows: [{sourceRowNumber,status,classification,productId,sku,brand,name,errors}]}` |
 
 Built on the existing `productLine.service.mjs#list()` and
 `inventory.service.mjs#productLineStock()` — no new service logic,
@@ -777,6 +784,99 @@ collapse to one row; two different **casings** of the same SKU do
 not (there is no single casing to prefer when a caller sends more
 than one), so a caller who cares should normalize its own request
 list before asking, not rely on this route to do it silently.
+
+**`POST /integrations/casa/import` (step 11)** — the CASA backend
+pushing its own catalog INTO this ERP's Product Master. Goes
+through the **same Excel Import Engine** every Excel upload already
+uses (`server/import/engine.mjs`, `mapping.mjs`, `duplicates.mjs`) —
+nothing about validation, duplicate detection or classification is
+different for this source; only *where the rows come from* differs
+(a new `CASA_PUSH` entry in the `ImportSourceType` enum, alongside
+`EXCEL_UPLOAD` and `GOOGLE_SHEETS`).
+
+A row is a plain object of column name to value, in the exact same
+vocabulary `MASTER_COLUMNS` already uses (§ above this file's own
+import documentation) — CASA sends whichever of those columns its
+own data actually has. The one addition beyond what an Excel upload
+ever provides: a `Collection` column. The raw catalogue pipeline has
+no series signal (see `mapping.mjs`'s `FIELDS_ABSENT_FROM_SOURCE
+.productHead`), so an Excel/Sheets row never sets this and the
+Collection is still left for a person to assign, exactly as before.
+CASA's own data, by contrast, already has a real, curated Collection
+— and only when a row actually states one is it used, resolved or
+created under the row's own Brand exactly like Brand itself already
+is (`confirmDistinct`, never a near-miss guess).
+
+**Prepared, then auto-confirmed, in the same call.** Unlike the
+Excel-upload UI (upload → review → confirm, two separate requests),
+this route calls `engine.prepare()` and then immediately
+`engine.confirm()` with `includeReviewed: false` — the same default
+the confirm UI already uses. A row that needs a person's judgement
+(an ambiguous Floor/Wall category, a possible duplicate) is left
+`REVIEW_REQUIRED`, waiting in the existing batches UI, exactly as it
+would from an Excel upload — **never silently skipped and never
+silently forced through** just because this call came from a
+machine instead of a person.
+
+**Idempotent on the exact payload.** The row array is hashed
+(sha256 over the JSON, the same idea `sourceFingerprint` already
+uses for an uploaded file's bytes); a repeated push of the identical
+rows finds the batch the first push already created and returns it,
+rather than creating and reprocessing a second one. This is *in
+addition to*, not instead of, the row-level idempotency every import
+already has (`duplicates.mjs`'s cross-batch fingerprint and SKU
+matching) — that one catches the same product arriving in two
+*different* payloads (yesterday's push vs. today's), this one is
+the fast path for the identical payload sent twice (a CASA-side
+retry after a timeout, say).
+
+**NO STOCK IS EVER POSTED.** `importOneRow()` has no call that could
+write one — see its own comment in `engine.mjs`. Importing a product
+here says CASA's catalog has it; it says nothing about how many are
+on a shelf.
+
+```json
+// POST /integrations/casa/import
+// x-casa-key: <the configured secret>
+{
+  "rows": [
+    { "Brand": "Somany", "Collection": "Verona", "Product Name": "Verona Charcoal",
+      "SKU / Product Code": "DV-1001", "Dimensions": "600x600mm", "Thickness": "9.5",
+      "Resolved Finish": "Matte", "AI Color": "Charcoal", "Floor / Wall": "Floor" }
+  ]
+}
+```
+
+```json
+// 201 Created (first push) / 200 OK (idempotent repeat)
+{
+  "success": true, "message": "Created successfully",
+  "data": {
+    "idempotent": false,
+    "batch": {
+      "id": "…", "batchNo": "IMP-2026-0001", "sourceType": "CASA_PUSH",
+      "status": "COMPLETED", "reconciliation": "PASSED",
+      "counts": { "valid": 0, "imported": 1, "duplicate": 0, "existing": 0,
+        "incomplete": 0, "review": 0, "rejected": 0, "failed": 0, "pending": 0, "retried": 0 },
+      "verification": { "counts_agree": true, "counters_match_rows": true, "source_count_unverified": false, "actual_rows": 1 }
+    },
+    "rows": [
+      { "sourceRowNumber": 1, "status": "IMPORTED", "classification": "NEW_RECORD",
+        "productId": "…", "sku": "DV-1001", "brand": "Somany", "name": "Verona Charcoal", "errors": [] }
+    ]
+  },
+  "meta": {}
+}
+```
+
+A row that is missing something required comes back the same way a
+bad Excel row would:
+
+```json
+{ "sourceRowNumber": 2, "status": "INCOMPLETE", "classification": null,
+  "productId": null, "sku": null, "brand": "Somany", "name": "Partial Tile",
+  "errors": [ { "field": "Dimensions", "message": "Size is missing. Neither \"Dimensions\" nor both \"Length\" and \"Width\" were given." } ] }
+```
 
 ---
 

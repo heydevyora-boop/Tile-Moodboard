@@ -2659,6 +2659,14 @@ enum ImportSourceType {
   /// no GOOGLE_SHEET_ID are configured in this environment, and
   /// the adapter refuses to run rather than pretend.
   GOOGLE_SHEETS
+  /// Rows pushed by the CASA backend itself, over HTTP, through
+  /// POST /api/v1/integrations/casa/import (gated by the same
+  /// x-casa-key shared secret as the rest of that router). No
+  /// file, no spreadsheet id -- `sourceRef` holds a fixed label
+  /// instead, and `sourceFingerprint` hashes the row payload so a
+  /// repeated push is recognised as one, the same idea the other
+  /// two source types already use for a re-uploaded file.
+  CASA_PUSH
 }
 
 enum ImportBatchStatus {

@@ -3,6 +3,8 @@ import { catchAsync } from '@utils/catchAsync';
 import { getErpCatalogFeed } from '@services/erpExport.service';
 import { getReconciliationReport, listCatalogReadinessIssues } from '@services/catalogValidation.service';
 import { getErpCatalogPreview } from '@services/erpCatalogMapping.service';
+import { runErpProductImport } from '@services/erpImportRows.service';
+import { ErpUnavailableError } from '@services/erpClient.service';
 import { ErpCatalogFeedQuery, CatalogReadinessApiQuery } from '@validators/catalogHierarchy.validators';
 import { config } from '@config/index';
 import { describeLibraryFolder } from '@services/library.service';
@@ -500,4 +502,49 @@ export const getErpCatalogPreviewHandler = catchAsync(async (req: Request, res: 
   const collectionId = typeof req.query.collectionId === 'string' ? req.query.collectionId.trim() || undefined : undefined;
   const data = await getErpCatalogPreview({ brandId, collectionId });
   res.status(200).json({ success: true, data });
+});
+
+/*
+ * Step 11: the explicit, on-demand trigger -- an OWNER calls this
+ * when they want the current CASA catalog pushed into the ERP's
+ * Product Master. Unlike the preview above, this is a real write
+ * (on the ERP's own database only -- never CASA's, and never a
+ * stock write on either side), so an ERP that cannot be reached is
+ * reported as a real failure (502), not folded into a 200 the way
+ * a passive read degrades -- a person triggering an action needs
+ * to know whether it actually ran.
+ */
+export const runErpProductImportHandler = catchAsync(async (req: Request, res: Response) => {
+  const brandId = typeof req.body?.brandId === 'string' ? req.body.brandId.trim() || undefined : undefined;
+  const collectionId = typeof req.body?.collectionId === 'string' ? req.body.collectionId.trim() || undefined : undefined;
+
+  let outcome;
+  try {
+    outcome = await runErpProductImport({ brandId, collectionId });
+  } catch (error) {
+    if (error instanceof ErpUnavailableError) {
+      throw new AppError(`Could not reach the ERP: ${error.message}`, 502, { code: 'ERP_UNAVAILABLE' });
+    }
+    throw error;
+  }
+
+  if (!outcome.result) {
+    res.status(200).json({
+      success: true,
+      data: { tileCount: outcome.tileCount, truncated: outcome.truncated, pushed: false, batch: null, rows: [] },
+    });
+    return;
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      tileCount: outcome.tileCount,
+      truncated: outcome.truncated,
+      pushed: true,
+      idempotent: outcome.result.idempotent,
+      batch: outcome.result.batch,
+      rows: outcome.result.rows,
+    },
+  });
 });

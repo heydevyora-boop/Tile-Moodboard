@@ -81,4 +81,16 @@ router.get(
   integrationsController.getErpCatalogPreviewHandler,
 );
 
+/*
+ * Step 11: the explicit trigger for the CASA -> ERP Product Master
+ * import. OWNER-gated, POST because it is a real action (a write
+ * on the ERP's own database), unlike every GET report above.
+ * Optional body: { brandId?, collectionId? } to push a scoped
+ * slice of the catalog rather than everything at once.
+ */
+router.post(
+  '/erp/product-import',
+  integrationsController.runErpProductImportHandler,
+);
+
 export default router;
