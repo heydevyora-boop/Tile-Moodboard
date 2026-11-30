@@ -19,8 +19,27 @@
   // API CONFIGURATION
   // ============================================================
 
+  // Same-origin by default (production/Vercel: frontend and API
+  // share one origin, so '/api/v1' is correct and this branch never
+  // applies). The one exception, matching the project's own README
+  // ("Run both" -- frontend via `npx serve` on :3000, backend via
+  // `npm run dev` on :5000): the local static server's port is NOT
+  // the backend's port, so a bare relative '/api/v1' 404s against
+  // the static server instead of reaching the real API. Detected,
+  // not hardcoded as the default, so this never overrides an
+  // explicit window.CASA_API_BASE and never changes behavior
+  // anywhere the two already share an origin.
+  const LOCAL_FRONTEND_DEV_PORTS = ['3000', '5173', '5500'];
+  function localBackendFallback() {
+    if (typeof location === 'undefined') return null;
+    const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!isLocalHost || !LOCAL_FRONTEND_DEV_PORTS.includes(location.port)) return null;
+    return `${location.protocol}//${location.hostname}:5000/api/v1`;
+  }
+
   const API_BASE =
     window.CASA_API_BASE ||
+    localBackendFallback() ||
     '/api/v1';
 
   const ACCESS_TOKEN_KEY = 'casa_access_token';
