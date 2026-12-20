@@ -13,8 +13,10 @@ Approved format (do not change without approval):
     COLLECTION2  first 2 letters of the PRINTED collection / sub-collection name
     SIZE         e.g. 1200X1800
     FINISH       standardised finish abbreviation (config/sku_dictionary.json)
-    COLOUR       OPTIONAL. Present only when the source gives a colour. Omitted
-                 entirely otherwise (no NA / XX / 00 / blank placeholder).
+    COLOUR       OPTIONAL. Present only when the source gives a colour: the Colour field
+                 and/or an explicitly printed colour word in the product name (Option B),
+                 mapped ONLY through the approved dictionary. Omitted entirely otherwise
+                 (no NA / XX / 00 / blank placeholder).
 
 Example: SE-ORA-UN-1200X1800-MAT-CRM  (colour known)   SE-ORA-UN-1200X1800-MAT (no colour)
 
@@ -23,6 +25,14 @@ Rules enforced here:
     if one is missing or unusable NO SKU is produced and the reason is reported.
   * a colour that IS printed but has no entry in the dictionary withholds the SKU
     (reported for approval). It is never dropped silently and never abbreviated by guess.
+  * Option B (colour printed in the product name): a whole word of the product name that is an
+    approved colour word supplies the colour segment. Name and Colour field must agree: the same
+    code is added once (never duplicated); different codes, or several different colour words in
+    one name, withhold the SKU as a colour conflict. A trailing name word that is NOT an approved
+    colour but distinguishes the product from siblings of the same range (same brand, collection,
+    size, finish and identical leading words, e.g. "Craft Dior Thunder" next to "Craft Dior Grey")
+    is an unapproved variant: the SKU is withheld, never guessed. The printed product name is never
+    changed or corrected.
   * a finish that cannot be reduced to exactly one dictionary finish type withholds the SKU.
   * uniqueness is checked across the whole dataset passed in (plus optional earlier
     SKUs). Two DIFFERENT products that would share a SKU are a collision: BOTH are
@@ -50,6 +60,7 @@ ST_MISSING = "missing_fields"
 ST_UNMAPPED = "unmapped_values"
 ST_AMBIGUOUS = "ambiguous_finish"
 ST_COLLISION = "collision"
+ST_CONFLICT = "colour_conflict"
 
 MANDATORY = ("brand", "product_name", "collection", "size", "finish")
 _ABBR_RE = re.compile(r"^[A-Z0-9]{2,4}$")
@@ -152,6 +163,49 @@ def resolve_colour(colour: Optional[str], dic: Dict[str, Any]) -> Tuple[Optional
     return None, f"colour not in dictionary: {colour.strip()!r}", True
 
 
+_NAME_SPLIT = re.compile(r"[\s,/;&+()_\-]+")
+
+
+def name_colour_tokens(product_name: Optional[str], dic: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """[(word as printed, abbreviation)] for whole words of the name that are approved colour words."""
+    out = []
+    for w in _NAME_SPLIT.split(str(product_name or "")):
+        k = word_key(w)
+        if k and k in dic["colours"]:
+            out.append((w, dic["colours"][k]))
+    return out
+
+
+def resolve_colour_for_row(fields: Dict[str, Any], dic: Dict[str, Any]) -> Tuple[Optional[str], List[str], Dict[str, Any]]:
+    """Combine the Colour field and the colour word printed in the product name.
+
+    -> (abbr or None, problems, info). One code from both sources is added once; nothing is guessed.
+    """
+    field_abbr, fproblem, field_present = resolve_colour(fields.get("colour_variant"), dic)
+    tokens = name_colour_tokens(fields.get("product_name"), dic)
+    codes = sorted({a for _, a in tokens})
+    info = {"colour_field_present": field_present, "name_colour_tokens": [w for w, _ in tokens],
+            "colour_source": None}
+    problems: List[str] = []
+    if fproblem:
+        problems.append(fproblem)                                   # present but unmapped: withhold
+    if len(codes) > 1:
+        problems.append("colour conflict: product name carries several colour words "
+                        f"({', '.join(w for w, _ in tokens)} -> {', '.join(codes)})")
+    elif codes and field_abbr and codes[0] != field_abbr:
+        problems.append(f"colour conflict: product name says {tokens[0][0]!r} ({codes[0]}) but the colour field says "
+                        f"{str(fields.get('colour_variant')).strip()!r} ({field_abbr})")
+    if problems:
+        return None, problems, info
+    if field_abbr and codes:
+        info["colour_source"] = "name+field"
+    elif field_abbr:
+        info["colour_source"] = "field"
+    elif codes:
+        info["colour_source"] = "name"
+    return (field_abbr or (codes[0] if codes else None)), [], info
+
+
 @dataclass
 class SkuResult:
     sku: Optional[str]
@@ -198,24 +252,78 @@ def build_sku(fields: Dict[str, Any], dic: Optional[Dict[str, Any]] = None) -> S
     finish, fproblem = resolve_finish(fields["finish"], dic)
     if fproblem:
         problems.append(fproblem)
-    colour, cproblem, present = resolve_colour(fields.get("colour_variant"), dic)
-    if cproblem:
-        problems.append(cproblem)
+    colour, cproblems, colour_info = resolve_colour_for_row(fields, dic)
+    problems.extend(cproblems)
 
     res.segments = {"brand": brand2, "product": product3, "collection": coll2, "size": size, "finish": finish,
-                    "colour": colour, "product_word_skipped": skipped_word}
+                    "colour": colour, "product_word_skipped": skipped_word,
+                    "colour_source": colour_info["colour_source"],
+                    "colour_words_in_name": ", ".join(colour_info["name_colour_tokens"]) or None}
     if problems:
         ambiguous = any("several finish types" in p or "no finish type" in p for p in problems)
         unmapped = any("not in dictionary" in p for p in problems)
-        res.status = ST_AMBIGUOUS if ambiguous and not unmapped else (ST_UNMAPPED if unmapped else ST_MISSING)
+        conflict = any(p.startswith("colour conflict") for p in problems)
+        res.status = (ST_CONFLICT if conflict else ST_AMBIGUOUS if ambiguous and not unmapped
+                      else (ST_UNMAPPED if unmapped else ST_MISSING))
         res.issues = problems
         return res
 
-    parts = [brand2, product3, coll2, size, finish] + ([colour] if present else [])
+    parts = [brand2, product3, coll2, size, finish] + ([colour] if colour else [])
+    # identity = the printed values plus the colour code actually used (name and field agree), so the
+    # same product listed with and without the colour field is one product, not a collision
+    res.identity = res.identity[:-1] + (colour or "",)
     res.candidate_sku = "-".join(parts)
     res.sku = res.candidate_sku
     res.status = ST_GENERATED
     return res
+
+
+def _norm_text(v: Any) -> str:
+    return re.sub(r"\s+", " ", str(v or "")).strip().casefold()
+
+
+def _name_words(fields: Dict[str, Any]) -> List[str]:
+    """Words of the product name after skipping a first word that repeats the printed collection's first word."""
+    pw, cw = str(fields.get("product_name") or "").split(), str(fields.get("collection") or "").split()
+    if pw and cw and word_key(pw[0]) and word_key(pw[0]) == word_key(cw[0]):
+        pw = pw[1:]
+    return pw
+
+
+def _family(fields: Dict[str, Any], dic: Dict[str, Any]) -> Tuple[str, ...]:
+    """Records of one range: same brand, collection, size and finish."""
+    fin, _ = resolve_finish(fields.get("finish"), dic)
+    return (_norm_text(fields.get("brand")), _norm_text(fields.get("collection")),
+            format_size(fields.get("size")) or _norm_text(fields.get("size")), fin or _norm_text(fields.get("finish")))
+
+
+def _flag_unapproved_variants(rows: List[Dict[str, Any]], results: List["SkuResult"], dic: Dict[str, Any]) -> None:
+    """Withhold a record whose only distinguishing trailing word is not an approved colour.
+
+    "Craft Dior Thunder" next to "Craft Dior Grey": same range, identical leading words, different last word.
+    Grey is approved (GRY); Thunder is not, so its SKU is withheld instead of silently becoming the
+    colourless SKU of the range. Names with no sibling, or with an approved colour, are untouched.
+    """
+    words = [_name_words(r) for r in rows]
+    fam = [_family(r, dic) for r in rows]
+    by_base: Dict[Tuple[Any, ...], List[int]] = {}
+    for i, w in enumerate(words):
+        if len(w) >= 2:
+            by_base.setdefault((fam[i], len(w), tuple(word_key(x) for x in w[:-1])), []).append(i)
+    for i, res in enumerate(results):
+        if res.candidate_sku is None or res.segments.get("colour") or len(words[i]) < 2:
+            continue
+        last = words[i][-1]
+        if not word_key(last):
+            continue
+        sibs = [j for j in by_base.get((fam[i], len(words[i]), tuple(word_key(x) for x in words[i][:-1])), [])
+                if j != i and word_key(words[j][-1]) != word_key(last)]
+        if sibs:
+            res.segments["would_be_sku"] = res.candidate_sku
+            res.segments["variant_word"] = last
+            res.candidate_sku, res.sku, res.status = None, None, ST_UNMAPPED
+            res.issues = [f"variant not in approved colour dictionary: {last!r} (same range as "
+                          f"{', '.join(repr(' '.join(words[j])) for j in sorted(sibs)[:3])})"]
 
 
 def assign_skus(rows: Iterable[Dict[str, Any]], dic: Optional[Dict[str, Any]] = None,
@@ -229,6 +337,7 @@ def assign_skus(rows: Iterable[Dict[str, Any]], dic: Optional[Dict[str, Any]] = 
     dic = dic or load_dictionary()
     rows = list(rows)
     results = [build_sku(r, dic) for r in rows]
+    _flag_unapproved_variants(rows, results, dic)
 
     by_sku: Dict[str, List[int]] = {}
     for i, r in enumerate(results):
@@ -266,6 +375,7 @@ def assign_skus(rows: Iterable[Dict[str, Any]], dic: Optional[Dict[str, Any]] = 
         counts[r.status] = counts.get(r.status, 0) + 1
     unmapped_colours = sorted({p.split(": ", 1)[1].strip("'") for r in results for p in r.issues
                                if p.startswith("colour not in dictionary")})
+    variants = sorted({r.segments["variant_word"] for r in results if r.segments.get("variant_word")})
     unmapped_finish = sorted({p for r in results for p in r.issues if p.startswith("finish word(s) not in dictionary")})
     report = {
         "rows": len(results), "status_counts": counts, "skus_accepted": len(accepted),
@@ -273,6 +383,8 @@ def assign_skus(rows: Iterable[Dict[str, Any]], dic: Optional[Dict[str, Any]] = 
         "repeated_product_rows": sum(1 for r in results if r.repeated_product_of is not None),
         "collision_groups": collision_groups, "colours_awaiting_dictionary_entry": unmapped_colours,
         "finish_values_awaiting_dictionary_entry": unmapped_finish,
+        "variants_awaiting_dictionary_entry": variants,
+        "colour_conflict_rows": sum(1 for r in results if r.status == ST_CONFLICT),
         "dictionary_version": dic.get("version"),
     }
     return results, report

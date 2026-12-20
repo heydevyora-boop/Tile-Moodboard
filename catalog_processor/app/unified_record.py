@@ -30,6 +30,8 @@ UNIFIED_STAGING_COLUMNS = [
     "Product Name", "Series", "Colour / Variant", "Brand", "Collection", "Collection Source",
     "Size", "Thickness", "Finish", "Method", "Confidence", "Verification Status",
     "Association Basis", "Flags", "Candidate Names", "Missing Fields", "Duplicate Of", "Notes",
+    # appended at the END so every earlier column keeps its position
+    "Product Code / SKU", "SKU Status", "SKU Issues",
 ]
 
 
@@ -74,6 +76,13 @@ class UnifiedProduct:
     duplicate_of: Optional[str] = None
     name_record_id: Optional[str] = None
     notes: str = ""
+    # Generated SKU (app/unified_sku.py). None = withheld / not applicable; never a placeholder.
+    product_code: Optional[str] = None
+    sku_status: str = "not_applicable"         # generated | missing_fields | unmapped_values | ambiguous_finish
+                                               # | collision | not_applicable (scene / image without metadata)
+    sku_issues: List[str] = field(default_factory=list)
+    sku_candidate: Optional[str] = None        # what the SKU would have been (collision review); not exported
+    sku_repeat_of: Optional[str] = None        # unified_id of the first record of the SAME product (kept as own record)
 
     @property
     def missing_fields(self) -> List[str]:
@@ -97,6 +106,7 @@ class UnifiedProduct:
             self.finish or "", self.method or "", "" if self.confidence is None else self.confidence,
             self.verification_status, self.association_basis, "; ".join(self.flags),
             "; ".join(self.candidate_names), ", ".join(self.missing_fields), self.duplicate_of or "", self.notes,
+            self.product_code or "", self.sku_status, "; ".join(self.sku_issues),
         ]
 
 

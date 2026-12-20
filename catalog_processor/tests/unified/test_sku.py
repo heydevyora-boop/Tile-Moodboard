@@ -18,7 +18,7 @@ D = load_dictionary()
 
 
 def f(**kw):
-    base = dict(brand="Seron", product_name="ORACLE CREMA", collection="Universal Collection",
+    base = dict(brand="Seron", product_name="ORACLE", collection="Universal Collection",
                 size="1200x1800mm", finish="Matt", colour_variant=None)
     base.update(kw)
     return base
@@ -30,14 +30,14 @@ class Formatting(unittest.TestCase):
         self.assertEqual(build_sku(f()).sku, "SE-ORA-UN-1200X1800-MAT")
 
     def test_uppercase_and_hyphen_separated_only(self):
-        sku = build_sku(f(brand="seron", product_name="oracle crema", collection="universal collection")).sku
+        sku = build_sku(f(brand="seron", product_name="oracle", collection="universal collection")).sku
         self.assertEqual(sku, "SE-ORA-UN-1200X1800-MAT")
         self.assertRegex(sku, r"^[A-Z]{2}-[A-Z]{3}-[A-Z]{2}-\d+X\d+-[A-Z]{3}(-[A-Z]{3})?$")
 
     def test_spaces_symbols_and_accents_removed(self):
         self.assertEqual(letters(" o'rA-cle  "), "ORACLE")
         self.assertEqual(letters("Crème"), "CREME")
-        sku = build_sku(f(brand=" Se-ron ", product_name="  O'racle  Crema", collection="  Un!iversal Collection")).sku
+        sku = build_sku(f(brand=" Se-ron ", product_name="  O'racle ", collection="  Un!iversal Collection")).sku
         self.assertEqual(sku, "SE-ORA-UN-1200X1800-MAT")
 
     def test_size_formatting_is_consistent(self):
@@ -106,9 +106,11 @@ class OptionalColour(unittest.TestCase):
         self.assertEqual(resolve_colour("Grey", D)[0], resolve_colour("GRAY", D)[0])
 
     def test_colour_value_is_not_modified_and_never_guessed_from_other_fields(self):
-        row = f(product_name="Kronos Black")                 # the name says black, colour field is empty
-        r = build_sku(row)
-        self.assertEqual(r.sku, "SE-KRO-UN-1200X1800-MAT")   # not BLK: the name is not a colour source
+        # Option B: a colour word PRINTED in the product name is a colour source; nothing is taken from the image
+        r = build_sku(f(product_name="Kronos Black"))
+        self.assertEqual(r.sku, "SE-KRO-UN-1200X1800-MAT-BLK")
+        self.assertEqual(r.segments["colour_source"], "name")
+        self.assertEqual(build_sku(f(product_name="Kronos Moon")).sku, "SE-KRO-UN-1200X1800-MAT")   # no colour word: none
 
 
 class Finish(unittest.TestCase):
@@ -142,9 +144,9 @@ class Uniqueness(unittest.TestCase):
         self.assertNotEqual(base, build_sku(f()).sku)                  # colour vs no colour
 
     def test_collision_between_different_products_withholds_both(self):
-        a = f(brand="Seron", product_name="Orange Stone", collection="Craft Collection", size="800x1600mm",
+        a = f(brand="Seron", product_name="Orange", collection="Craft Collection", size="800x1600mm",
               finish="Matt Carving")
-        b = f(brand="Seron", product_name="Orangery Grey", collection="Craft Collection", size="800x1600mm",
+        b = f(brand="Seron", product_name="Orangery", collection="Craft Collection", size="800x1600mm",
               finish="Matt Carving")
         results, rep = assign_skus([a, b])
         self.assertEqual([r.sku for r in results], [None, None])
@@ -156,7 +158,7 @@ class Uniqueness(unittest.TestCase):
         self.assertEqual(rep["skus_accepted"], 0)
 
     def test_no_suffix_or_alternative_format_is_ever_added(self):
-        a, b = f(product_name="Oracle One"), f(product_name="Oracle Two")
+        a, b = f(product_name="Oracle"), f(product_name="Oraclex")
         results, _ = assign_skus([a, b])
         self.assertTrue(all(r.sku is None for r in results))
         self.assertTrue(all(r.candidate_sku == "SE-ORA-UN-1200X1800-MAT" for r in results))
@@ -173,14 +175,14 @@ class Uniqueness(unittest.TestCase):
     def test_collision_with_an_earlier_dataset_is_detected(self):
         first, _ = assign_skus([f()])
         existing = {first[0].sku: first[0].identity}
-        results, rep = assign_skus([f(product_name="Oracle Other")], existing=existing)
+        results, rep = assign_skus([f(product_name="Oracleo")], existing=existing)
         self.assertEqual(results[0].status, ST_COLLISION)
         self.assertTrue(rep["collision_groups"][0]["also_in_existing_dataset"])
         results2, _ = assign_skus([f()], existing=existing)            # same product again: fine
         self.assertEqual(results2[0].status, ST_GENERATED)
 
     def test_uniqueness_across_catalogues_in_one_dataset(self):
-        other = f(brand="Seron", product_name="Oracle Z", collection="Universal Collection")
+        other = f(brand="Seron", product_name="Oraclez", collection="Universal Collection")
         results, _ = assign_skus([f(), other])
         self.assertTrue(all(r.status == ST_COLLISION for r in results))
 

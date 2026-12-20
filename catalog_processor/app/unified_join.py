@@ -130,6 +130,10 @@ def join(images: List[ExtractedImage], name_records: List[Dict[str, Any]], *, ca
         for f in nr.get("flags") or []:
             rec.add_flag(f)
         set_collection(rec, collection_printed, collection_evidence)
+        if rec.collection is None and nr.get("collection") and nr.get("collection_source_page"):
+            # collection printed in the source, found by the name module WITH its page evidence
+            set_collection(rec, nr["collection"],
+                           f"printed, page {nr['collection_source_page']}: {nr.get('collection_raw') or nr['collection']}")
         out.append(rec)
 
     # duplicate prevention: flag only

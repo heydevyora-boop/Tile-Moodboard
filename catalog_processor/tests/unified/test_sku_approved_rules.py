@@ -24,7 +24,7 @@ CARVING = dict(brand="Seron", collection="Craft Collection", size="800x1600mm", 
 
 
 def row(**kw):
-    base = dict(CARVING, product_name="Craft Dior Grey")
+    base = dict(CARVING, product_name="Craft Dior")
     base.update(kw)
     return base
 
@@ -93,10 +93,11 @@ class ApprovedColour(unittest.TestCase):
 class CarvingPrefix(unittest.TestCase):
     EXPECT = {"Craft Dior Grey": "DIO", "Craft Pearl Gray": "PEA", "Craft Rociado": "ROC", "Craft Bottochino": "BOT",
               "Craft Culcutta Picasso": "CUL"}
+    COLOUR = {"Craft Dior Grey": "-GRY", "Craft Pearl Gray": "-GRY"}      # Option B: colour word printed in the name
 
     def test_five_carving_products(self):
         for name, seg in self.EXPECT.items():
-            self.assertEqual(build_sku(row(product_name=name)).sku, f"SE-{seg}-CR-800X1600-MAT", name)
+            self.assertEqual(build_sku(row(product_name=name)).sku, f"SE-{seg}-CR-800X1600-MAT{self.COLOUR.get(name, '')}", name)
 
     def test_applies_always_not_only_on_collision(self):
         self.assertEqual(build_sku(row(product_name="Craft Dior Grey")).segments["product"], "DIO")
@@ -111,7 +112,7 @@ class CarvingPrefix(unittest.TestCase):
     def test_other_catalogues_are_unaffected(self):
         u = dict(brand="Seron", product_name="ORACLE CREMA", collection="Universal Collection", size="1200x1800mm",
                  finish="Glossy", colour_variant=None)
-        self.assertEqual(build_sku(u).sku, "SE-ORA-UN-1200X1800-GLO")
+        self.assertEqual(build_sku(u).sku, "SE-ORA-UN-1200X1800-GLO-CRM")     # CREMA printed in the name
         m = dict(brand="Morson", product_name="Kronos Gray", collection="Earthen", size="600x1200mm",
                  finish="Structure Matt", colour_variant="Gray")
         self.assertEqual(build_sku(m).sku, "MO-KRO-EA-600X1200-MAT-GRY")
@@ -137,17 +138,17 @@ class CarvingPrefix(unittest.TestCase):
         self.assertEqual(len({r.sku for r in results}), 5)
 
     def test_dataset_wide_collision_still_withholds_after_the_exception(self):
-        a, b = row(product_name="Craft Dior Grey"), row(product_name="Craft Dior Black")      # both -> DIO
+        a, b = row(product_name="Craft Dior Grey"), row(product_name="Craft Dior Gray")      # both -> DIO + GRY
         results, rep = assign_skus([a, b])
         self.assertEqual([r.status for r in results], [ST_COLLISION] * 2)
         self.assertEqual([r.sku for r in results], [None, None])
-        self.assertEqual(results[0].candidate_sku, "SE-DIO-CR-800X1600-MAT")      # no suffix / alt format
+        self.assertEqual(results[0].candidate_sku, "SE-DIO-CR-800X1600-MAT-GRY")      # no suffix / alt format
         self.assertEqual(len(rep["collision_groups"]), 1)
 
 
 class FormatAndRepeats(unittest.TestCase):
     def test_every_generated_sku_matches_the_format(self):
-        rows = [row(product_name=n, colour_variant=c) for n in ("Craft Dior Grey", "Craft Rociado")
+        rows = [row(product_name=n, colour_variant=c) for n in ("Craft Dior", "Craft Rociado")
                 for c in (None, "Grey", "Beige")]
         results, _ = assign_skus(rows)
         for r in results:
