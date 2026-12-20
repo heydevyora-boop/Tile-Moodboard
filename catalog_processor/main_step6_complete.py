@@ -4322,6 +4322,14 @@ def extract_images_from_pdf(
                         "product_name": tile_metadata.get("product_name", ""),
                         "size": tile_metadata.get("size", ""),
                         "image_type": tile_metadata.get("image_type", ""),
+                        # Where this placement sits on the PDF page (points),
+                        # when the PDF reported one. Purely additive: read only
+                        # by images.csv below and the opt-in unified metadata
+                        # hook (app/unified_usb_hook.py); nothing else uses it.
+                        "page_bbox": (
+                            tuple(float(v) for v in image_rect)
+                            if image_rect is not None else None
+                        ),
                     }
 
                     try:
@@ -5267,6 +5275,11 @@ def process_pdf(
                 "filename",
                 "width",
                 "height",
+                # appended last so every earlier column keeps its position
+                "bbox_x0",
+                "bbox_y0",
+                "bbox_x1",
+                "bbox_y1",
             ]
         )
 
@@ -5279,6 +5292,10 @@ def process_pdf(
                     image["filename"],
                     image["width"],
                     image["height"],
+                    *(
+                        [round(v, 2) for v in image["page_bbox"]]
+                        if image.get("page_bbox") else ["", "", "", ""]
+                    ),
                 ]
             )
 

@@ -10,7 +10,10 @@ import time
 # no matter how it's started.
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
-from main_step6_complete import process_drive
+# Opt-in unified metadata hook (app/unified_usb_hook.py). With UNIFIED_METADATA_ENABLED unset/false this is a pure
+# pass-through to main_step6_complete.process_drive. To revert: restore the original import line below.
+# from main_step6_complete import process_drive
+from app.unified_usb_hook import process_drive_with_unified as process_drive
 
 
 DRIVE_REMOVABLE = 2
