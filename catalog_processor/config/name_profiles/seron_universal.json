@@ -7,6 +7,18 @@
   "resolver": "universal_sizes",
   "brand": "Seron",
   "collection": "Universal Collection",
+  "collection_note": "DEPRECATED, not used by the resolver since Step 2: this was a static profile value, not printed-source evidence. Kept unchanged for reference; see collection_rule.",
+  "catalogue_name": "Seron Universal Collection",
+  "catalogue_name_source": "PDF title / file name",
+  "collection_rule": {
+    "mode": "printed_text",
+    "evidence_pages": [
+      2
+    ],
+    "regex": "our (Universal Collection)",
+    "group": 1,
+    "description": "page 2 text 'with our Universal Collection, a name that embodies versatility ...'"
+  },
   "static_evidence": {
     "brand": "last page 'SERON GRANITO PVT. LTD.'",
     "collection": "page 2 text 'our Universal Collection'"

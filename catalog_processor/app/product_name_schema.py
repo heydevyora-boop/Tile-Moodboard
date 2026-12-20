@@ -77,6 +77,22 @@ class NameRecord:
     evidence_bboxes: Dict[str, List[float]] = field(default_factory=dict)
     variant_group: Optional[str] = None       # same product, several sizes
 
+    # --- catalogue / collection separation (Step 2) --------------------------
+    # catalogue_name: the catalogue the PDF belongs to (from the PDF title / file
+    #   name via the profile). Never derived from `collection`.
+    # collection: a collection / sub-collection name ONLY when it is actually
+    #   printed in the source. `collection_raw` keeps the printed text exactly as
+    #   found and `collection_source_page` the page it was found on. All three are
+    #   None when the source prints no collection; nothing is inferred or copied
+    #   from the catalogue name.
+    # product_code: SKU / product code printed in the source. The name modules
+    #   have no extraction logic for it yet, so it stays None unless a later
+    #   step supplies a real source (never invented).
+    catalogue_name: Optional[str] = None
+    collection_raw: Optional[str] = None
+    collection_source_page: Optional[int] = None
+    product_code: Optional[str] = None
+
     def add_flag(self, flag: str) -> None:
         if flag not in self.flags:
             self.flags.append(flag)

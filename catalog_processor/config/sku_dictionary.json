@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "status": "APPROVED by the user for implementation: only the mappings listed here exist. Any finish or colour not listed withholds the SKU and is reported; nothing is abbreviated by guess.",
+  "finish_types": {
+    "MATT": "MAT",
+    "GLOSSY": "GLO"
+  },
+  "finish_attributes_ignored_for_sku": [
+    "PEARL", "CRAFT", "MARBLE", "STRUCTURE", "STRUCTURED", "CARVING",
+    "R9", "R10", "R11", "R12", "R13"
+  ],
+  "finish_attributes_note": "Texture / slip-rating words printed beside the finish. They stay in the extracted Finish value; they are not finish TYPES and never enter the SKU. A finish made only of these words establishes no finish type and withholds the SKU.",
+  "colours": {
+    "WHITE": "WHT",
+    "BIANCO": "WHT",
+    "BLACK": "BLK",
+    "NERO": "BLK",
+    "GREY": "GRY",
+    "GRAY": "GRY",
+    "GRIS": "GRY",
+    "BROWN": "BRN",
+    "BEIGE": "BGE",
+    "IVORY": "IVR",
+    "CREAM": "CRM",
+    "CREMA": "CRM",
+    "TAUPE": "TPE"
+  },
+  "colours_note": "The WHOLE printed colour value must match an entry. Compound labels (e.g. TACL MATT, EARTH MATT, NATURAL GLOSSY, ELEGANT WHITE) are never split into parts; they stay unmapped until reviewed."
+}

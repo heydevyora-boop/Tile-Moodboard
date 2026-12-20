@@ -7,6 +7,14 @@
   "resolver": "european_ocr",
   "brand": null,
   "collection": "European Catalogue 2025",
+  "collection_note": "DEPRECATED, not used by the resolver since Step 2: this was a static profile value, not printed-source evidence. Kept unchanged for reference; see collection_rule.",
+  "catalogue_name": "European Catalogue 2025",
+  "catalogue_name_source": "PDF title / file name",
+  "collection_rule": {
+    "mode": "none",
+    "evidence_pages": [],
+    "description": "no collection name is printed on the audited pages; collection stays empty (the title is the catalogue name, not a collection)"
+  },
   "static_evidence": {
     "brand": "not printed on the audited pages -> left empty",
     "collection": "PDF file/catalogue title"

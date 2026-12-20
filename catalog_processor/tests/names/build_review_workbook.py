@@ -113,6 +113,17 @@ def _style_row(ws, row: int, ncols: int, status: Optional[str] = None, status_co
         ws.cell(row=row, column=status_col).fill = STATUS_FILL.get(status, PatternFill())
 
 
+def _collection_source(r: Dict[str, Any]) -> Optional[str]:
+    """Printed text and page that support the collection; empty when none is printed."""
+    if not r.get("collection"):
+        return None
+    raw = r.get("collection_raw")
+    page = r.get("collection_source_page")
+    if not raw and page is None:
+        return None
+    return f'"{raw}" (p.{page})' if page is not None else f'"{raw}"'
+
+
 def _conf(r: Dict[str, Any]) -> Optional[float]:
     return round(r["confidence"], 3) if r.get("confidence") is not None else None
 
@@ -140,8 +151,9 @@ def build_workbook(run_dir: str, catalog_ids: List[str], out_name: str = "review
     ws = wb.active
     ws.title = "Product Gallery"
     gh = ["Tile image", "Product name", "Series name", "Brand", "Collection", "Colour / variant", "Size",
-          "Thickness", "Finish", "Original PDF", "Page", "Extraction method", "Confidence", "Verification status", "Flags / notes"]
-    _header(ws, gh, [24, 26, 18, 10, 16, 20, 13, 10, 18, 30, 6, 12, 10, 24, 46])
+          "Thickness", "Finish", "Original PDF", "Page", "Extraction method", "Confidence", "Verification status", "Flags / notes",
+          "Catalogue name", "Collection source (printed text, page)"]
+    _header(ws, gh, [24, 26, 18, 10, 16, 20, 13, 10, 18, 30, 6, 12, 10, 24, 46, 28, 40])
     n_gallery = 0
     for c in cats:
         for r in c["records"]:
@@ -151,7 +163,7 @@ def build_workbook(run_dir: str, catalog_ids: List[str], out_name: str = "review
             ws.append([None, r.get("product_name"), r.get("series_name"), r.get("brand"), r.get("collection"),
                        r.get("colour_variant"), r.get("size"), r.get("thickness"), r.get("finish"), c["pdf"],
                        r["page"], r.get("method"), _conf(r), STATUS_LABEL.get(r["status"], r["status"]),
-                       "; ".join(r.get("flags") or [])])
+                       "; ".join(r.get("flags") or []), r.get("catalogue_name"), _collection_source(r)])
             img = _thumb(c["base"], r.get("image_file"))
             _place(ws, row, 1, img, img.height if img else 20)
             _style_row(ws, row, len(gh), r["status"], 14)
@@ -267,6 +279,122 @@ def build_workbook(run_dir: str, catalog_ids: List[str], out_name: str = "review
     out = os.path.join(run_dir, out_name)
     wb.save(out)
     return out
+
+
+# =========================================================================
+# Unified catalogue workbook (the 12 approved product fields + the real tile
+# image). Deliberately EXCLUDES: other printed specifications, original PDF
+# file name, image path / reference, extraction status, verification status,
+# confidence and source evidence. Nothing is guessed: a value the source does
+# not provide stays empty.
+# =========================================================================
+UNIFIED_COLUMNS = [
+    "Brand Name", "Product Name", "Catalogue Name", "Collection / Sub-collection", "Series",
+    "Tile Size / Dimensions", "Thickness", "Finish", "Colour / Variant", "Product Code / SKU",
+    "Original PDF Page Number", "Actual Extracted Tile Image",
+]
+UNIFIED_FIELD_KEYS = ["brand", "product_name", "catalogue_name", "collection", "series", "size", "thickness",
+                      "finish", "colour_variant", "product_code", "page"]
+# Row identity (image_index) stays in the row dicts for mapping / tests but is NOT a workbook column.
+
+
+def apply_skus(rows: List[Dict[str, Any]], existing=None) -> Dict[str, Any]:
+    """Fill `product_code` (shown as "Product Code / SKU") with the generated SKU.
+
+    The original extracted product code, if any, is kept in `product_code_extracted` and is
+    never overwritten. A row whose SKU cannot be generated (missing field, unmapped colour or
+    finish, collision) keeps an EMPTY SKU cell; the reason is in the returned report only.
+    """
+    from app.unified_sku import assign_skus
+    results, report = assign_skus(rows, existing=existing)
+    for row, res in zip(rows, results):
+        row["product_code_extracted"] = row.get("product_code")
+        row["product_code"] = res.sku
+        row["_sku_status"] = res.status
+        row["_sku_issues"] = res.issues
+    report["row_results"] = [r.to_dict() for r in results]
+    return report
+
+
+def rows_from_name_run(run_dir: str, catalog_ids: Optional[List[str]] = None,
+                       page_filter: Optional[Dict[str, set]] = None) -> List[Dict[str, Any]]:
+    """Rows from name-module output (records.json). Tiles only; scenes are not tiles.
+
+    A name is shown only when the module assigned one: needs_review / missing
+    records keep an empty Product Name (their caption candidates are not exported).
+    """
+    ids = catalog_ids or sorted(d for d in os.listdir(run_dir) if os.path.isfile(os.path.join(run_dir, d, "records.json")))
+    rows = []
+    for cid in ids:
+        c = _load_catalog(run_dir, cid, (page_filter or {}).get(cid))
+        for r in c["records"]:
+            if r["record_type"] != "tile":
+                continue
+            rows.append({
+                "brand": r.get("brand"), "product_name": r.get("product_name"),
+                "catalogue_name": r.get("catalogue_name"), "collection": r.get("collection"),
+                "series": r.get("series_name"), "size": r.get("size"), "thickness": r.get("thickness"),
+                "finish": r.get("finish"), "colour_variant": r.get("colour_variant"),
+                "product_code": r.get("product_code"), "page": r["page"], "image_index": r.get("tile_index"),
+                "_image": os.path.join(c["base"], r["image_file"]) if r.get("image_file") else None})
+    apply_skus(rows)
+    return rows
+
+
+def rows_from_unified_run(run_dir: str) -> List[Dict[str, Any]]:
+    """Rows from a unified.json run (extractor images). Tiles and unmatched images; scenes excluded."""
+    with open(os.path.join(run_dir, "unified.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    rows = []
+    for r in data["records"]:
+        if r.get("record_type") == "scene_reference":
+            continue
+        rows.append({
+            "brand": r.get("brand"), "product_name": r.get("product_name"), "catalogue_name": r.get("catalogue_name"),
+            "collection": r.get("collection"), "series": r.get("series_name"), "size": r.get("size"),
+            "thickness": r.get("thickness"), "finish": r.get("finish"), "colour_variant": r.get("colour_variant"),
+            "product_code": r.get("product_code"), "page": r["original_page"], "image_index": r["image_index"],
+            "_image": os.path.join(run_dir, "extractor_images", r["image_file"]) if r.get("image_file") else None})
+    apply_skus(rows)
+    return rows
+
+
+def build_unified_workbook(rows: List[Dict[str, Any]], out_path: str) -> str:
+    """One sheet, exactly the 12 approved columns, real tile images. Never overwrites."""
+    if os.path.exists(out_path):
+        raise FileExistsError(f"refusing to overwrite: {out_path}")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Unified Catalogue"
+    _header(ws, UNIFIED_COLUMNS, [14, 28, 26, 24, 18, 14, 10, 20, 18, 26, 10, 26])
+    ws.freeze_panes = "B2"
+    for r in rows:
+        row = ws.max_row + 1
+        ws.append([r.get(k) for k in UNIFIED_FIELD_KEYS] + [None])
+        path = r.get("_image")
+        img = None
+        if path and os.path.isfile(path):
+            try:
+                im = Image.open(path).convert("RGB")
+                im.thumbnail((THUMB, THUMB))
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=82)
+                buf.seek(0)
+                img = XLImage(buf)
+                img.width, img.height = im.width, im.height
+            except Exception:
+                img = None
+        col = len(UNIFIED_COLUMNS)
+        if img is not None:
+            ws.add_image(img, f"{get_column_letter(col)}{row}")
+            ws.row_dimensions[row].height = max(img.height * 0.75 + 6, 20)
+        else:
+            ws.cell(row=row, column=col, value="(no image)")
+        for c in range(1, col + 1):
+            ws.cell(row=row, column=c).alignment, ws.cell(row=row, column=c).border = WRAP, BORDER
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(UNIFIED_COLUMNS))}{max(ws.max_row, 2)}"
+    wb.save(out_path)
+    return out_path
 
 
 if __name__ == "__main__":

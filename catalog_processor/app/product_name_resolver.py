@@ -87,7 +87,12 @@ def _new_record(ctx: ResolveContext, page: int, idx: Optional[int], rtype: str =
         record_id=new_record_id(ctx.catalog_id, page, idx, rtype),
         catalog_id=ctx.catalog_id, pdf_name=ctx.pdf_name, page=page,
         record_type=rtype, tile_index=idx,
-        brand=p.get("brand"), collection=p.get("collection"))
+        brand=p.get("brand"),
+        # catalogue and collection are separate. The catalogue name comes from the
+        # profile (PDF title). The collection is NEVER taken from the profile's
+        # static `collection` key; it is filled in by _with_collection() only when
+        # printed source text supports it.
+        catalogue_name=p.get("catalogue_name"), collection=None)
 
 
 def _attach_tile_image(ctx, doc, rec: NameRecord, group: ImageGroup) -> None:
@@ -727,9 +732,73 @@ def resolve_european(ctx: ResolveContext, doc, page, model: PageModel, pc: PageC
     return records, page_notes
 
 
+# ------------------------------------------------- collection (printed only) --
+_COLLECTION_CACHE_KEY = "_collection_rule_result"
+
+
+def find_printed_collection(ctx: ResolveContext, doc) -> Optional[Dict[str, Any]]:
+    """Look for a collection / sub-collection name PRINTED in the source.
+
+    The profile's ``collection_rule`` names the evidence page(s) and a regex.
+    Only those pages' text is read (read-only, no image is touched). The first
+    match wins; the printed text and the page are kept. No match, no rule
+    (``mode`` = ``none``) or a page outside the PDF -> None. The catalogue name
+    and the profile's static ``collection`` key are never used as a fallback.
+    """
+    cache = ctx.series_context.setdefault(_COLLECTION_CACHE_KEY, {})
+    if "result" in cache:
+        return cache["result"]
+    rule = ctx.profile.get("collection_rule") or {}
+    result = None
+    if rule.get("mode") == "printed_text" and rule.get("regex"):
+        rx = re.compile(rule["regex"], re.S)
+        group = int(rule.get("group", 1))
+        for pno in rule.get("evidence_pages", []):
+            if not 1 <= pno <= len(doc):
+                continue
+            text = re.sub(r"\s+", " ", doc[pno - 1].get_text("text"))
+            m = rx.search(text)
+            if m and m.group(group):
+                printed = m.group(group)
+                fixed, changed = repair_ligatures(clean_ws(printed))
+                result = {"value": fixed, "raw": m.group(0), "raw_value": printed, "page": pno,
+                          "ligature_repaired": bool(changed or has_ligature_damage(printed))}
+                break
+    cache["result"] = result
+    return result
+
+
+def _with_collection(resolver):
+    """Wrap a resolver: add the printed collection (if any) to every record it returns.
+
+    Behaviour of the wrapped resolver is otherwise unchanged.
+    """
+    def wrapped(ctx, doc, page, model, pc):
+        records, notes = resolver(ctx, doc, page, model, pc)
+        found = find_printed_collection(ctx, doc) if records else None
+        for rec in records:
+            rec.catalogue_name = rec.catalogue_name or ctx.profile.get("catalogue_name")
+            if not found:
+                continue
+            rec.collection = found["value"]
+            rec.collection_raw = found["raw"]
+            rec.collection_source_page = found["page"]
+            rec.raw_text["collection"] = found["raw_value"]
+            if found["ligature_repaired"]:
+                rec.add_flag("ligature_repaired:collection")
+            cat = (rec.catalogue_name or "").casefold()
+            if cat and name_key(found["value"]) == name_key(rec.catalogue_name):
+                rec.extra["collection_note"] = "printed collection name is identical to the catalogue name"
+            elif cat and found["value"].casefold() in cat:
+                rec.extra["collection_note"] = "printed collection name appears inside the catalogue name"
+        return records, notes
+    wrapped.__name__ = getattr(resolver, "__name__", "resolver")
+    return wrapped
+
+
 RESOLVERS = {
-    "single_tile": resolve_single_tile,
-    "universal_sizes": resolve_universal,
-    "morson_grid": resolve_morson,
-    "european_ocr": resolve_european,
+    "single_tile": _with_collection(resolve_single_tile),
+    "universal_sizes": _with_collection(resolve_universal),
+    "morson_grid": _with_collection(resolve_morson),
+    "european_ocr": _with_collection(resolve_european),
 }
