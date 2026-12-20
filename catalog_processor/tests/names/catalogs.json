@@ -1,0 +1,51 @@
+{
+  "catalogs": [
+    {
+      "catalog_id": "seron_carving_80x160",
+      "profile": "seron_carving_80x160",
+      "pages": [
+        7,
+        16,
+        29,
+        36,
+        46
+      ]
+    },
+    {
+      "catalog_id": "seron_universal",
+      "profile": "seron_universal",
+      "pages": [
+        4,
+        5,
+        22,
+        23,
+        41,
+        57,
+        65
+      ]
+    },
+    {
+      "catalog_id": "morson_earthen",
+      "profile": "morson_earthen",
+      "pages": [
+        9,
+        10,
+        15,
+        35,
+        40
+      ]
+    },
+    {
+      "catalog_id": "european_catalogue_2025",
+      "profile": "european_catalogue_2025",
+      "pages": [
+        8,
+        13,
+        30,
+        44,
+        80
+      ]
+    }
+  ],
+  "scope_note": "initial scope = 3-5 product pages PER catalogue (Universal also lists the preceding 'Preview of' scene page, p4/p22 are scenes of p5/p23)"
+}

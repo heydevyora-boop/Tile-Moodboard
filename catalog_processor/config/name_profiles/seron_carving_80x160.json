@@ -1,0 +1,52 @@
+{
+  "catalog_id": "seron_carving_80x160",
+  "description": "Seron Craft Collection, 800x1600mm carving. One tile per page, full product name printed under the tile at 14pt.",
+  "pdf_name_patterns": [
+    "Seron_80x160cm_Carving"
+  ],
+  "resolver": "single_tile",
+  "brand": "Seron",
+  "collection": "Craft Collection",
+  "static_evidence": {
+    "brand": "logo/footer text 'SERON GRANITO PVT. LTD.' (last page)",
+    "collection": "page 3 text 'the Craft Collection by Seron'"
+  },
+  "tile": {
+    "min_px": 250,
+    "min_pt": 20,
+    "max_area_frac": 0.3
+  },
+  "page_types": [
+    {
+      "type": "product",
+      "when": {
+        "span_size": [
+          13.5,
+          14.5
+        ],
+        "tile_images_min": 1,
+        "tile_images_max": 1
+      }
+    },
+    {
+      "type": "design_label_sheet",
+      "when": {
+        "tile_images_min": 4
+      }
+    }
+  ],
+  "name": {
+    "font_size": [
+      13.5,
+      14.5
+    ]
+  },
+  "finish_regex": "^\\[\\s*(.+?)\\s*\\]$",
+  "thickness_regex": "(\\d+(?:\\.\\d+)?)\\s*mm\\s*Thickness",
+  "size_below_tile_max_gap": 60,
+  "notes": {
+    "design_label_sheet": "Page 3 prints short design labels (DIOR, PEARL...) over thumbnails. They are NOT product names and produce no records; the full product name is on each product page."
+  },
+  "suspect_tokens": {},
+  "max_pages_without_approval": 5
+}

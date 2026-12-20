@@ -1,0 +1,985 @@
+{
+ "catalog_id": "seron_universal",
+ "pdf_name": "SERON_UNIVERSAL_COLLECTION_RED_MARK_TEST.pdf",
+ "pdf_sha256": "5576461d6e38ff0aa3572913b1c01cbb224ad4ece44a27176d78cc5ac501521a",
+ "provenance": "red ovals: product title, size label under each tile (left->right = tile_index), 'Preview of' caption",
+ "pages_covered": [
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  18,
+  19,
+  20,
+  21,
+  22,
+  23,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  30,
+  31,
+  32,
+  33,
+  34,
+  35,
+  36,
+  37,
+  38,
+  39,
+  40,
+  41,
+  42,
+  43,
+  44,
+  45,
+  46,
+  47,
+  48,
+  49,
+  50,
+  51,
+  52,
+  53,
+  54,
+  55,
+  56,
+  57,
+  58,
+  59,
+  60,
+  61,
+  62,
+  63,
+  64,
+  65
+ ],
+ "expected": [
+  {
+   "page": 5,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "ORACLE CREMA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 5,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "ORACLE CREMA",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 5,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "ORACLE CREMA",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 4,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Oracle Crema",
+   "status": "verified"
+  },
+  {
+   "page": 7,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "ITALIAN CREMA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 7,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "ITALIAN CREMA",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 7,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "ITALIAN CREMA",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 6,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Italian Crema",
+   "status": "verified"
+  },
+  {
+   "page": 9,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "GALAXY GREY",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 9,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "GALAXY GREY",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 9,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "GALAXY GREY",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 8,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Galaxy Grey",
+   "status": "verified"
+  },
+  {
+   "page": 11,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "LASA WHITE",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 11,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "LASA WHITE",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 11,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "LASA WHITE",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 10,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Lasa White",
+   "status": "verified"
+  },
+  {
+   "page": 13,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "ITALIAN GALAXY",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 13,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "ITALIAN GALAXY",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 13,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "ITALIAN GALAXY",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 12,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Italian Galaxy",
+   "status": "verified"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "NEOMI",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "NEOMI",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "NEOMI",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 14,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Neomi",
+   "status": "verified"
+  },
+  {
+   "page": 17,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "MAGNETIC",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 17,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "MAGNETIC",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 17,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "MAGNETIC",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 16,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Magnetic",
+   "status": "verified"
+  },
+  {
+   "page": 19,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "VENICE CREMA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 19,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "VENICE CREMA",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 19,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "VENICE CREMA",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 18,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Venice Crema",
+   "status": "verified"
+  },
+  {
+   "page": 21,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "VENICE SILVER",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 21,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "VENICE SILVER",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 21,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "VENICE SILVER",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 20,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Venice Silver",
+   "status": "verified"
+  },
+  {
+   "page": 23,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "MAGNAM CREMA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 23,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "MAGNAM CREMA",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 22,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Magnam Crema",
+   "status": "verified"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "MAGNAM GREY",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "MAGNAM GREY",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "MAGNAM GREY",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 24,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Magnam Grey",
+   "status": "verified"
+  },
+  {
+   "page": 27,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "INVISIBLE ICE",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 27,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "INVISIBLE ICE",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 27,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "INVISIBLE ICE",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 26,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Invisible Ice",
+   "status": "verified"
+  },
+  {
+   "page": 29,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "STATURIO SAGA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 29,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "STATURIO SAGA",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 29,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "STATURIO SAGA",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 28,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Staturio Saga",
+   "status": "verified"
+  },
+  {
+   "page": 31,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "MICHAEL SATVARIO",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 31,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "MICHAEL SATVARIO",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 31,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "MICHAEL SATVARIO",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 30,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Michael Satvario",
+   "status": "verified"
+  },
+  {
+   "page": 33,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "DIOR GREY",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 33,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "DIOR GREY",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 33,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "DIOR GREY",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 32,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Dior Grey",
+   "status": "verified"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "DIOR THUNDER",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "DIOR THUNDER",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "DIOR THUNDER",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 34,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Dior Thunder",
+   "status": "verified"
+  },
+  {
+   "page": 37,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "ROYAL BOTTOCHINO",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 37,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "ROYAL BOTTOCHINO",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 37,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "ROYAL BOTTOCHINO",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 36,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Royal Bottochino",
+   "status": "verified"
+  },
+  {
+   "page": 39,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "EMIL THUNDER",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 39,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "EMIL THUNDER",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 39,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "EMIL THUNDER",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 38,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Emil Thunder",
+   "status": "verified"
+  },
+  {
+   "page": 41,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "FAME WHITE",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 41,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "FAME WHITE",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 41,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "FAME WHITE",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 40,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Fame White",
+   "status": "verified"
+  },
+  {
+   "page": 43,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "MAGIC GRAY",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 43,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "MAGIC GRAY",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 43,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "MAGIC GRAY",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 42,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Magic Gray",
+   "status": "verified"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "ROMAN CREMA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "ROMAN CREMA",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "ROMAN CREMA",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 44,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Roman Crema",
+   "status": "verified"
+  },
+  {
+   "page": 47,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "THUNDER ONYX LIGHT",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 47,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "THUNDER ONYX LIGHT",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 47,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "THUNDER ONYX LIGHT",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 46,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Thunder Onyx Light",
+   "status": "verified"
+  },
+  {
+   "page": 49,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "ACCURATE GREY",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 49,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "ACCURATE GREY",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 49,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "ACCURATE GREY",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 48,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Accurate Grey",
+   "status": "verified"
+  },
+  {
+   "page": 51,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "ARCTIC ONYX",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 51,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "ARCTIC ONYX",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 51,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "ARCTIC ONYX",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 50,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Arctic Onyx",
+   "status": "verified"
+  },
+  {
+   "page": 53,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "FLORIS ONYX",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 53,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "FLORIS ONYX",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 53,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "FLORIS ONYX",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 52,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Floris Onyx",
+   "status": "verified"
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "METAL LIGHT",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "METAL LIGHT",
+   "size": "800x1600mm",
+   "status": "verified"
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 2,
+   "product_name": "METAL LIGHT",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 54,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Metal Light",
+   "status": "verified"
+  },
+  {
+   "page": 57,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "KENZO BIANCO",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 57,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "KENZO BIANCO",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 56,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Kenzo Bianco",
+   "status": "verified"
+  },
+  {
+   "page": 59,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "KENZO CREMA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 59,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "KENZO CREMA",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 58,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Kenzo Crema",
+   "status": "verified"
+  },
+  {
+   "page": 61,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "GREY GLAM",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 61,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "GREY GLAM",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 60,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Grey Glam",
+   "status": "verified"
+  },
+  {
+   "page": 63,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "THUNDER GLAM",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 63,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "THUNDER GLAM",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 62,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Thunder Glam",
+   "status": "verified"
+  },
+  {
+   "page": 65,
+   "record_type": "tile",
+   "tile_index": 0,
+   "product_name": "TURKIS CREMA",
+   "size": "1200x1800mm",
+   "status": "verified"
+  },
+  {
+   "page": 65,
+   "record_type": "tile",
+   "tile_index": 1,
+   "product_name": "TURKIS CREMA",
+   "size": "600x1200mm",
+   "status": "verified"
+  },
+  {
+   "page": 64,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Turkis Crema",
+   "status": "verified"
+  }
+ ]
+}

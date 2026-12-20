@@ -1,0 +1,53 @@
+{
+  "catalog_id": "seron_universal",
+  "description": "Seron Universal Collection. Product page: name (20pt) at top, up to three tile images (one per size) each with its size label under it, finish dot-table below. Even pages are 'Preview of <name>' room scenes.",
+  "pdf_name_patterns": [
+    "SERON_UNIVERSAL_COLLECTION"
+  ],
+  "resolver": "universal_sizes",
+  "brand": "Seron",
+  "collection": "Universal Collection",
+  "static_evidence": {
+    "brand": "last page 'SERON GRANITO PVT. LTD.'",
+    "collection": "page 2 text 'our Universal Collection'"
+  },
+  "tile": {
+    "min_px": 250,
+    "min_pt": 20,
+    "max_area_frac": 0.3
+  },
+  "page_types": [
+    {
+      "type": "product",
+      "when": {
+        "span_size": [
+          19.5,
+          20.5
+        ],
+        "tile_images_min": 2
+      }
+    },
+    {
+      "type": "scene_preview",
+      "when": {
+        "text_regex": "Preview of"
+      }
+    }
+  ],
+  "name": {
+    "font_size": [
+      19.5,
+      20.5
+    ]
+  },
+  "size_label_max_gap": 30,
+  "finish_columns": [
+    "Glossy",
+    "Pearl",
+    "Craft",
+    "Marble",
+    "R10"
+  ],
+  "suspect_tokens": {},
+  "max_pages_without_approval": 7
+}

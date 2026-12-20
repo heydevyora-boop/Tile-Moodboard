@@ -1,0 +1,8 @@
+# Extra dependencies for the product-name extraction engine (app/product_name_*.py,
+# tests/names/). Kept separate so the protected requirements files are untouched.
+# System binary (not pip): tesseract-ocr  ->  apt-get install -y tesseract-ocr tesseract-ocr-eng
+pymupdf==1.28.2
+pillow==12.3.0
+numpy==2.3.5
+openpyxl==3.1.5
+google-genai==2.18.0   # only used by the optional Gemini fallback

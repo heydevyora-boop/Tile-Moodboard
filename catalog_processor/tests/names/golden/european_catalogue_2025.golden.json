@@ -1,0 +1,239 @@
+{
+ "catalog_id": "european_catalogue_2025",
+ "pdf_name": "EUROPEAN_CATALOGUE_2025_RED_MARK_TEST.pdf",
+ "pdf_sha256": "f8d098a83410b07f1aadbd715ebb4f8857bc075dbe55bd22933abdbf2243d6bd",
+ "provenance": "labels/spec cells read by eye from rendered pages 8, 13, 30, 44, 80. Page 44 size is printed '150 X 259' (golden keeps what is printed).",
+ "pages_covered": [
+  8,
+  13,
+  30,
+  44,
+  80
+ ],
+ "expected": [
+  {
+   "page": 8,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "OITA HASHI",
+   "size": "125x250mm",
+   "thickness": "10mm",
+   "finish": "MATT",
+   "product_name": "OITA HASHI PLUM",
+   "colour_variant": "PLUM"
+  },
+  {
+   "page": 8,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "OITA HASHI",
+   "size": "125x250mm",
+   "thickness": "10mm",
+   "finish": "MATT",
+   "product_name": "OITA HASHI OLIVE",
+   "colour_variant": "OLIVE"
+  },
+  {
+   "page": 8,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "OITA HASHI",
+   "size": "125x250mm",
+   "thickness": "10mm",
+   "finish": "MATT",
+   "product_name": "OITA HASHI SKY",
+   "colour_variant": "SKY"
+  },
+  {
+   "page": 13,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "NERVIA",
+   "size": "50x500mm",
+   "thickness": "8mm",
+   "finish": "MATT",
+   "product_name": "NERVIA ALMOND",
+   "colour_variant": "ALMOND"
+  },
+  {
+   "page": 13,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "NERVIA",
+   "size": "50x500mm",
+   "thickness": "8mm",
+   "finish": "MATT",
+   "product_name": "NERVIA NAVY",
+   "colour_variant": "NAVY"
+  },
+  {
+   "page": 13,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "NERVIA",
+   "size": "50x500mm",
+   "thickness": "8mm",
+   "finish": "MATT",
+   "product_name": "NERVIA BERRY",
+   "colour_variant": "BERRY"
+  },
+  {
+   "page": 13,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "NERVIA",
+   "size": "50x500mm",
+   "thickness": "8mm",
+   "finish": "MATT",
+   "product_name": "NERVIA OLIVE",
+   "colour_variant": "OLIVE"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "MAXIMALISTA",
+   "size": "50x400mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "ELEGANT WHITE",
+   "colour_variant": "ELEGANT WHITE"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "MAXIMALISTA",
+   "size": "50x400mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "CALACATTA VIOLA",
+   "colour_variant": "CALACATTA VIOLA"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "MAXIMALISTA",
+   "size": "50x400mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "RIVER JADE",
+   "colour_variant": "RIVER JADE"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "MAXIMALISTA",
+   "size": "50x400mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "SODALITE BLUE",
+   "colour_variant": "SODALITE BLUE"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "MAXIMALISTA",
+   "size": "50x400mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "GREEN DENIS",
+   "colour_variant": "GREEN DENIS"
+  },
+  {
+   "page": 44,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "SPIKE BARS",
+   "size": "150x259mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": null,
+   "status_in": [
+    "missing_name",
+    "needs_review"
+   ],
+   "note": "swatch carries only the letter tags 'A' and 'B' (no product name printed)"
+  },
+  {
+   "page": 44,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "SPIKE BARS",
+   "size": "150x259mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "FERN",
+   "colour_variant": "FERN"
+  },
+  {
+   "page": 44,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "SPIKE BARS",
+   "size": "150x259mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "PEACOCK",
+   "colour_variant": "PEACOCK"
+  },
+  {
+   "page": 44,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "SPIKE BARS",
+   "size": "150x259mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "TACL MATT",
+   "colour_variant": "TACL MATT"
+  },
+  {
+   "page": 44,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "SPIKE BARS",
+   "size": "150x259mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "EARTH MATT",
+   "colour_variant": "EARTH MATT"
+  },
+  {
+   "page": 44,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "SPIKE BARS",
+   "size": "150x259mm",
+   "thickness": "8.5mm",
+   "finish": "MATT",
+   "product_name": "ROYAL GREEN",
+   "colour_variant": "ROYAL GREEN"
+  },
+  {
+   "page": 80,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "BALI",
+   "size": "150x150mm",
+   "thickness": "8.5mm",
+   "finish": "MATT / GLOSSY",
+   "product_name": "BALI NATURAL GLOSSY",
+   "colour_variant": "NATURAL GLOSSY"
+  },
+  {
+   "page": 80,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "BALI",
+   "size": "150x150mm",
+   "thickness": "8.5mm",
+   "finish": "MATT / GLOSSY",
+   "product_name": "BALI NATURAL MATT",
+   "colour_variant": "NATURAL MATT"
+  }
+ ]
+}

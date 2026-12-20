@@ -1,0 +1,89 @@
+{
+  "catalog_id": "european_catalogue_2025",
+  "description": "European Catalogue 2025: no text layer anywhere (vector-outlined). Spec table at a fixed template position gives series name / size / thickness / finish; swatch labels (above or below each thumbnail) give colour/variant.",
+  "pdf_name_patterns": [
+    "EUROPEAN_CATALOGUE_2025"
+  ],
+  "resolver": "european_ocr",
+  "brand": null,
+  "collection": "European Catalogue 2025",
+  "static_evidence": {
+    "brand": "not printed on the audited pages -> left empty",
+    "collection": "PDF file/catalogue title"
+  },
+  "max_pages_without_approval": 5,
+  "ignore_red_marks": true,
+  "tile": {
+    "min_pt": 6,
+    "max_area_frac": 0.3,
+    "cluster_swatches": true,
+    "min_px": 0
+  },
+  "page_types": [
+    {
+      "type": "spec_vector",
+      "when": {
+        "no_text": true,
+        "spec_table": true
+      }
+    }
+  ],
+  "spec_table": {
+    "column_separators_x": [
+      466.8,
+      519.1,
+      571.3,
+      623.6,
+      676.2,
+      728.2,
+      780.5
+    ],
+    "separator_y_range": [
+      440,
+      490
+    ],
+    "separator_tol": 2.0,
+    "value_row_y": [
+      466.0,
+      481.0
+    ],
+    "cells": {
+      "name": [
+        422.5,
+        466.3
+      ],
+      "size": [
+        470.0,
+        516.0
+      ],
+      "thickness": [
+        574.5,
+        621.0
+      ],
+      "finish": [
+        626.5,
+        673.0
+      ]
+    },
+    "dpi": 400,
+    "whitelists": {
+      "size": "0123456789xX ",
+      "thickness": "0123456789.mM ",
+      "finish": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz /",
+      "name": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 &'.-"
+    }
+  },
+  "label": {
+    "strip_height": 40,
+    "gap": 2,
+    "dpi": 400,
+    "min_ink_fraction": 0.004,
+    "max_width": 100,
+    "whitelist": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 &'.-"
+  },
+  "ocr": {
+    "accept_confidence": 0.9,
+    "review_confidence": 0.7
+  },
+  "suspect_tokens": {}
+}

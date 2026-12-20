@@ -1,0 +1,66 @@
+{
+  "catalog_id": "morson_earthen",
+  "description": "Morson Earthen 600x1200. Series grid pages (title '<X> Series' 36pt) with 8pt captions under tile groups; scene pages name the shown tile ('Shown Tile - X').",
+  "pdf_name_patterns": [
+    "Morson_Earthen"
+  ],
+  "resolver": "morson_grid",
+  "brand": "Morson",
+  "collection": "Earthen",
+  "static_evidence": {
+    "brand": "header 'MORSON / EARTHEN' on scene pages",
+    "collection": "header 'MORSON / EARTHEN'"
+  },
+  "tile": {
+    "min_px": 250,
+    "min_pt": 20,
+    "max_area_frac": 0.3
+  },
+  "page_types": [
+    {
+      "type": "scene",
+      "when": {
+        "text_regex": "Shown Tile"
+      }
+    },
+    {
+      "type": "grid",
+      "when": {
+        "span_size": [
+          35,
+          37
+        ],
+        "span_size_text": "Series$",
+        "tile_images_min": 4
+      }
+    },
+    {
+      "type": "series_intro",
+      "when": {
+        "span_size": [
+          35,
+          37
+        ],
+        "span_size_text": "Series$",
+        "tile_images_max": 3
+      }
+    }
+  ],
+  "series_title_font_size": [
+    35,
+    37
+  ],
+  "caption_font_size": [
+    7.5,
+    8.5
+  ],
+  "caption_max_gap": 40,
+  "column_align_tol": 8,
+  "default_size": "600x1200mm",
+  "default_size_evidence": "PDF title 'Exotica Earthen 600x1200 Catalogue' and the 600x1200 mm printed on series/scene pages",
+  "suspect_tokens": {
+    "send": "sand",
+    "cramel": "caramel"
+  },
+  "max_pages_without_approval": 5
+}

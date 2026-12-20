@@ -1,0 +1,1496 @@
+{
+ "catalog_id": "morson_earthen",
+ "pdf_name": "Morson_Earthen_RED_MARK_TEST.pdf",
+ "pdf_sha256": "9cccefbfbc9483440b0b45df9e71fa803cadf8cf6b5bc52161e2381e1cdee34f",
+ "provenance": "scene pages: red ovals; series grid pages: written by hand from rendered views (pages 10,15,20,35,40,45 eyeballed; 25,30,50,55,60 same template, layout-checked)",
+ "pages_covered": [
+  9,
+  10,
+  13,
+  14,
+  15,
+  18,
+  19,
+  20,
+  23,
+  24,
+  25,
+  28,
+  29,
+  30,
+  33,
+  34,
+  35,
+  38,
+  39,
+  40,
+  43,
+  44,
+  45,
+  48,
+  49,
+  50,
+  53,
+  54,
+  55,
+  58,
+  59,
+  60
+ ],
+ "expected": [
+  {
+   "page": 9,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Kronos Grey",
+   "size": "600x1200mm",
+   "flags_contain": [
+    "shown_tile_other_series"
+   ]
+  },
+  {
+   "page": 13,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Artic Gris",
+   "size": "600x1200mm",
+   "flags_contain": [
+    "possible_spelling_variant"
+   ]
+  },
+  {
+   "page": 14,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Arctic Ice",
+   "size": "600x1200mm",
+   "flags_contain": [
+    "possible_spelling_variant"
+   ]
+  },
+  {
+   "page": 18,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Calcite Crema",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 19,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Calcite Grey",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 23,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Duo Back Cotto",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 24,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Duo Back Desert",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 28,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Elios Moca",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 29,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Elios White",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 33,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Calcite Crema",
+   "size": "600x1200mm",
+   "flags_contain": [
+    "shown_tile_other_series"
+   ]
+  },
+  {
+   "page": 34,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Grace Stone Brown",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 38,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Kronos Grey",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 39,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Kronos Send",
+   "size": "600x1200mm",
+   "flags_contain": [
+    "suspected_typo"
+   ]
+  },
+  {
+   "page": 43,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Maison Send",
+   "size": "600x1200mm",
+   "flags_contain": [
+    "suspected_typo"
+   ]
+  },
+  {
+   "page": 44,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Maison Grey",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 48,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Nordica Stone Moca",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 49,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Nordica Stone Nero",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 53,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Portland Stone Taupe",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 54,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Portland Stone Moca",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 58,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Stoneland Grey",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 59,
+   "record_type": "scene_reference",
+   "tile_index": 0,
+   "product_name": "Stoneland Moca",
+   "size": "600x1200mm"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 9,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 10,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 10,
+   "record_type": "tile",
+   "tile_index": 11,
+   "series_name": "Bali Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 12 tiles, one caption, 'Comes with 15 Faces'"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Artic",
+   "product_name": "Artic Bianco",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Artic",
+   "product_name": "Artic Ice",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Artic",
+   "product_name": "Artic Crema",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Artic",
+   "product_name": "Artic Gris",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Artic",
+   "product_name": "Artic Bianco",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Artic",
+   "product_name": "Artic Ice",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Artic",
+   "product_name": "Artic Crema",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Artic",
+   "product_name": "Artic Gris",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Artic",
+   "product_name": "Artic Bianco",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 9,
+   "series_name": "Artic",
+   "product_name": "Artic Ice",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 10,
+   "series_name": "Artic",
+   "product_name": "Artic Crema",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 15,
+   "record_type": "tile",
+   "tile_index": 11,
+   "series_name": "Artic",
+   "product_name": "Artic Gris",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Calcite",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Calcite",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Calcite",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Calcite",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Calcite",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Calcite",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Calcite",
+   "product_name": "Calcite Grey",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 20,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Calcite",
+   "product_name": "Calcite Nero",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Desert",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Cramel",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Cotto",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Nero",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Desert",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Cramel",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Cotto",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Nero",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Desert",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 9,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Cramel",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 10,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Cotto",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 25,
+   "record_type": "tile",
+   "tile_index": 11,
+   "series_name": "Duo Back",
+   "product_name": "Duo Back Nero",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Elios",
+   "size": "600x1200mm",
+   "product_name": "Elios Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Elios",
+   "size": "600x1200mm",
+   "product_name": "Elios Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Elios",
+   "size": "600x1200mm",
+   "product_name": "Elios Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Elios",
+   "size": "600x1200mm",
+   "product_name": "Elios Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Elios",
+   "size": "600x1200mm",
+   "product_name": "Elios Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Elios",
+   "size": "600x1200mm",
+   "product_name": "Elios Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Elios",
+   "product_name": "Elios White",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Elios",
+   "product_name": "Elios Brown",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 30,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Elios",
+   "product_name": "Elios Nero",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Grace Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Grace Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Grace Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Grace Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Grace Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Grace Stone",
+   "size": "600x1200mm",
+   "product_name": null,
+   "status_in": [
+    "needs_review"
+   ],
+   "note": "no reliable evidence: 6-tile block, '3 Faces'"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Grace Stone",
+   "product_name": "Grace Stone Bianco",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Grace Stone",
+   "product_name": "Grace Stone Ivory",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 35,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Grace Stone",
+   "product_name": "Grace Stone Grey",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Kronos",
+   "size": "600x1200mm",
+   "product_name": "Kronos Gray",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Kronos",
+   "size": "600x1200mm",
+   "product_name": "Kronos Gray",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Kronos",
+   "size": "600x1200mm",
+   "product_name": "Kronos Gray",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Kronos",
+   "size": "600x1200mm",
+   "product_name": "Kronos Gray",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Kronos",
+   "size": "600x1200mm",
+   "product_name": "Kronos Gray",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Kronos",
+   "size": "600x1200mm",
+   "product_name": "Kronos Gray",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Kronos",
+   "product_name": "Kronos Ivory",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Kronos",
+   "product_name": "Kronos Send",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Kronos",
+   "product_name": "Kronos Taupe",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 40,
+   "record_type": "tile",
+   "tile_index": 9,
+   "series_name": "Kronos",
+   "product_name": "Kronos Nero",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Maison",
+   "product_name": "Maison Beige",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Maison",
+   "product_name": "Maison Send",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Maison",
+   "product_name": "Maison White",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Maison",
+   "product_name": "Maison Grey",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Maison",
+   "product_name": "Maison Beige",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Maison",
+   "product_name": "Maison Send",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Maison",
+   "product_name": "Maison White",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Maison",
+   "product_name": "Maison Grey",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Maison",
+   "product_name": "Maison Beige",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 9,
+   "series_name": "Maison",
+   "product_name": "Maison Send",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 10,
+   "series_name": "Maison",
+   "product_name": "Maison White",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 11,
+   "series_name": "Maison",
+   "product_name": "Maison Grey",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 12,
+   "series_name": "Maison",
+   "product_name": "Maison Beige",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 13,
+   "series_name": "Maison",
+   "product_name": "Maison Send",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 14,
+   "series_name": "Maison",
+   "product_name": "Maison White",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 45,
+   "record_type": "tile",
+   "tile_index": 15,
+   "series_name": "Maison",
+   "product_name": "Maison Grey",
+   "status_in": [
+    "structural"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Nordica Stone",
+   "size": "600x1200mm",
+   "product_name": "Nordica Stone Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Nordica Stone",
+   "size": "600x1200mm",
+   "product_name": "Nordica Stone Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Nordica Stone",
+   "size": "600x1200mm",
+   "product_name": "Nordica Stone Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Nordica Stone",
+   "size": "600x1200mm",
+   "product_name": "Nordica Stone Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Nordica Stone",
+   "size": "600x1200mm",
+   "product_name": "Nordica Stone Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Nordica Stone",
+   "size": "600x1200mm",
+   "product_name": "Nordica Stone Moca",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Nordica Stone",
+   "product_name": "Nordica Stone Cream",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Nordica Stone",
+   "product_name": "Nordica Stone Steel",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 50,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Nordica Stone",
+   "product_name": "Nordica Stone Nero",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Portland Stone",
+   "size": "600x1200mm",
+   "product_name": "Portland Stone Taupe",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Portland Stone",
+   "size": "600x1200mm",
+   "product_name": "Portland Stone Taupe",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Portland Stone",
+   "size": "600x1200mm",
+   "product_name": "Portland Stone Taupe",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Portland Stone",
+   "size": "600x1200mm",
+   "product_name": "Portland Stone Taupe",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Portland Stone",
+   "size": "600x1200mm",
+   "product_name": "Portland Stone Taupe",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Portland Stone",
+   "size": "600x1200mm",
+   "product_name": "Portland Stone Taupe",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Portland Stone",
+   "product_name": "Portland Stone Crema",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Portland Stone",
+   "product_name": "Portland Stone Moca",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 55,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Portland Stone",
+   "product_name": "Portland Stone Nero",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 0,
+   "series_name": "Stoneland",
+   "size": "600x1200mm",
+   "product_name": "Stoneland Grey",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 1,
+   "series_name": "Stoneland",
+   "size": "600x1200mm",
+   "product_name": "Stoneland Grey",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 2,
+   "series_name": "Stoneland",
+   "size": "600x1200mm",
+   "product_name": "Stoneland Grey",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 3,
+   "series_name": "Stoneland",
+   "size": "600x1200mm",
+   "product_name": "Stoneland Grey",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 4,
+   "series_name": "Stoneland",
+   "size": "600x1200mm",
+   "product_name": "Stoneland Grey",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 5,
+   "series_name": "Stoneland",
+   "size": "600x1200mm",
+   "product_name": "Stoneland Grey",
+   "status_in": [
+    "structural"
+   ]
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 6,
+   "series_name": "Stoneland",
+   "product_name": "Stoneland Crema",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 7,
+   "series_name": "Stoneland",
+   "product_name": "Stoneland Moca",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  },
+  {
+   "page": 60,
+   "record_type": "tile",
+   "tile_index": 8,
+   "series_name": "Stoneland",
+   "product_name": "Stoneland Gris",
+   "status_in": [
+    "verified"
+   ],
+   "size": "600x1200mm"
+  }
+ ]
+}
