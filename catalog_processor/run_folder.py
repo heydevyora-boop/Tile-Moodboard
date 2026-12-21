@@ -89,8 +89,8 @@ def reset_sheet(assume_yes: bool = False, ask=input) -> None:
     tab = resolve_worksheet_name(os.environ)
     if not assume_yes:
         ans = ask(f"This CLEARS every cell of the '{tab}' tab (a CSV backup is saved here first) and writes the new 34-column "
-                  f"header. No other tab is touched. Type YES to continue: ")
-        if ask is not None and ans.strip() != "YES":
+                  f"header. No other tab is touched. Type YES (or y) to continue: ")
+        if ans.strip().lower() not in ("yes", "y"):
             raise SystemExit("Cancelled: nothing was changed.")
     from app.google_services import get_sheets_service
     from app.unified_sheet_setup import reset_unified_sheet
