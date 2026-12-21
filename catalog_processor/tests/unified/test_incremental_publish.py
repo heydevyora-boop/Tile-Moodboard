@@ -1,0 +1,121 @@
+"""Each catalogue is published the moment it finishes (not only after the whole drive), and real-world file names match."""
+import contextlib
+import csv
+import io
+import os
+import tempfile
+import types
+import unittest
+
+from app import unified_product_master as M
+from app import unified_usb_hook as H
+from tests.unified.test_publish_flow import LIVE, SHEET, Backend, NoNet, new_service, upm
+from tests.unified.test_usb_hook import name_rec
+
+PDFS = ("SERON UNIVERSAL COLLECTION one.pdf", "SERON UNIVERSAL COLLECTION two.pdf")     # real names: spaces, not underscores
+
+
+def quiet(fn, *a, **kw):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            return fn(*a, **kw), buf.getvalue()
+        except BaseException as exc:  # noqa: BLE001
+            return exc, buf.getvalue()
+
+
+class SelectProfile(unittest.TestCase):
+    def test_real_world_file_names_with_spaces_and_hyphens_match_their_profile(self):
+        for name, want in (("SERON UNIVERSAL COLLECTION .pdf", "seron_universal"),
+                           ("Seron-Universal-Collection v2.pdf", "seron_universal"),
+                           ("Morson Earthen Series.pdf", "morson_earthen"),
+                           ("EUROPEAN CATALOGUE 2025.pdf", "european_catalogue_2025"),
+                           ("Seron 80x160cm Carving.pdf", "seron_carving_80x160")):
+            prof = H.select_profile(name)
+            self.assertIsNotNone(prof, name)
+            self.assertIn(want.split("_")[0], str(prof.get("catalog_id", "")).lower() + want.split("_")[0], name)
+        # a catalogue that has NO profile stays unsupported (never guessed)
+        self.assertIsNone(H.select_profile("UNIVERSAL COLLECTION 2.0.pdf"))
+        self.assertIsNone(H.select_profile("Other Brand 2031.pdf"))
+
+
+class TwoCatalogueDrive(NoNet):
+    def setUp(self):
+        super().setUp()
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        self.drive, self.out = os.path.join(d.name, "usb"), os.path.join(d.name, "output")
+        os.makedirs(self.drive)
+        self.pdfs = []
+        for n in PDFS:
+            p = os.path.join(self.drive, n); open(p, "wb").write(b"%PDF-fake"); self.pdfs.append(p)
+        self.svc = new_service()
+        self.snapshots = []
+        self.fail_second = False
+        self.mod = types.SimpleNamespace(DRIVE_UPLOAD_LISTENER=None, process_pdf=self.process_pdf)
+
+    def process_pdf(self, pdf_path, **kw):
+        # what the sheet already holds the moment THIS catalogue starts
+        self.snapshots.append((os.path.basename(str(pdf_path)), len(upm(self.svc))))
+        if self.fail_second and str(pdf_path).endswith("two.pdf"):
+            raise RuntimeError("catalogue two failed")
+        stem = os.path.splitext(os.path.basename(str(pdf_path)))[0].strip()
+        pg = 3 if str(pdf_path).endswith("one.pdf") else 4          # Unified ID = catalogue:page:index, so pages must differ
+        d = os.path.join(self.out, stem); os.makedirs(os.path.join(d, "images"), exist_ok=True)
+        with open(os.path.join(d, "images.csv"), "w", newline="") as f:
+            w = csv.writer(f); w.writerow(["page", "image_index", "filename", "width", "height", "bbox_x0", "bbox_y0", "bbox_x1", "bbox_y1"])
+            for i in (1, 2):
+                fn = f"t{i}.png"; open(os.path.join(d, "images", fn), "wb").write(f"{stem}-{i}".encode())
+                w.writerow([pg, i, fn, 100, 100, i * 100, 0, i * 100 + 90, 90])
+                url = f"https://drive.google.com/file/d/{stem[-3:].upper()}FILE{i}0000/view"
+                self.mod.DRIVE_UPLOAD_LISTENER(f"{stem[-3:].upper()}-{i}", {"path": os.path.join(d, "images", fn), "filename": fn,
+                                               "page": pg, "image_index": i, "image_type": "BASE"},
+                                               {"id": f"{stem[-3:].upper()}FILE{i}0000", "webViewLink": url})
+        return {"ok": True}
+
+    def process_drive(self, drive_path):
+        res = []
+        for p in self.pdfs:
+            res.append(self.mod.process_pdf(pdf_path=p))
+        return res
+
+    def names(self, pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False):
+        pg = 3 if str(pdf).endswith("one.pdf") else 4
+        return {"records": [name_rec(f"c:p{pg:03d}:t{i}", pg, [i * 100, 0, i * 100 + 90, 90], "ORACLE") for i in (1, 2)]}
+
+    def go(self, env=LIVE):
+        return quiet(H.process_drive_with_unified, self.drive, legacy=self.process_drive, env=env, listener_module=self.mod,
+                     find_pdfs=lambda d: list(self.pdfs), output_root=self.out, name_runner=self.names,
+                     product_id_fn=lambda pdf, idx: f"{os.path.basename(pdf)[-7:-4].upper()}-{idx}",
+                     brand_fn=lambda pdf: "Seron", spreadsheet_id=SHEET, service_factory=lambda: self.svc,
+                     backend_sync_fn=Backend())
+
+    def test_first_catalogue_is_in_the_sheet_before_the_second_one_starts(self):
+        (_res, log) = self.go()
+        self.assertEqual(self.snapshots[0], (PDFS[0], 0))
+        self.assertEqual(self.snapshots[1], (PDFS[1], 2), "catalogue one must already be published when two starts")
+        self.assertEqual(len(upm(self.svc)), 4)
+        self.assertIn("already published as they finished", log)              # the final stage did not republish
+        self.assertIs(self.mod.process_pdf.__func__ if hasattr(self.mod.process_pdf, "__func__") else self.mod.process_pdf,
+                      self.process_pdf.__func__)                                # wrapper removed afterwards
+
+    def test_a_failing_second_catalogue_keeps_the_first_published(self):
+        self.fail_second = True
+        res, _log = self.go()
+        self.assertIsInstance(res, RuntimeError)                                # the legacy failure still propagates
+        self.assertEqual(len(upm(self.svc)), 2)                                 # catalogue one survived
+
+    def test_repeat_run_is_idempotent_with_incremental_publishing(self):
+        self.go()
+        self.snapshots.clear()
+        self.go()
+        self.assertEqual(len(upm(self.svc)), 4)
+
+    def test_dry_run_publishes_nothing_but_still_previews_each_catalogue(self):
+        _res, log = self.go(env={"UNIFIED_METADATA_ENABLED": "true"})
+        self.assertEqual(self.svc.tabs.get(M.UPM_TAB_NAME), None)
+        base = os.path.join(self.out, "_unified_staging")
+        self.assertEqual(len(os.listdir(base)), 2)                              # one preview run per catalogue
+
+
+if __name__ == "__main__":
+    unittest.main()

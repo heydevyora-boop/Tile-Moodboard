@@ -58,13 +58,15 @@ def dry_run_enabled(env: Optional[Dict[str, str]] = None) -> bool:
 
 def select_profile(pdf_name: str, profile_dir: str = PROFILE_DIR) -> Optional[Dict[str, Any]]:
     stem = os.path.basename(pdf_name)
+    # real file names use spaces/hyphens ("SERON UNIVERSAL COLLECTION .pdf"); the profile patterns use underscores
+    candidates = (stem, re.sub(r"[\s\-]+", "_", stem))
     if not os.path.isdir(profile_dir):
         return None
     for fn in sorted(os.listdir(profile_dir)):
         if fn.endswith(".json"):
             with open(os.path.join(profile_dir, fn), encoding="utf-8") as f:
                 prof = json.load(f)
-            if any(re.search(p, stem, re.I) for p in prof.get("pdf_name_patterns", [])):
+            if any(re.search(p, c, re.I) for p in prof.get("pdf_name_patterns", []) for c in candidates):
                 return prof
     return None
 
@@ -215,7 +217,7 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
                         service_factory: Optional[Callable[[], Any]] = None, spreadsheet_id: Optional[str] = None,
                         backend_sync_fn: Optional[Callable[..., Any]] = None,
                         brand_fn: Optional[Callable[[str], str]] = None,
-                        dry_recorder: Any = None, image_provider: Optional[Callable[[str], Any]] = None,
+                        dry_recorder: Any = None, existing_skus: Optional[Dict[str, Any]] = None, image_provider: Optional[Callable[[str], Any]] = None,
                         product_id_for: Optional[Callable[[str, Any], Optional[str]]] = None) -> Dict[str, Any]:
     env = os.environ if env is None else env
     dry = dry_run_enabled(env)
@@ -245,7 +247,12 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
         per_pdf[os.path.basename(pdf)] = {"status": r["status"], "profile": r["profile"], "images": r["images"],
                                           "records": len(r["products"]), "join": r["join"],
                                           "page_scope": r["page_scope"]}
-    sku_report = apply_skus_to_products(all_products)          # one dataset-wide pass: collisions across the whole drive
+    sku_report = apply_skus_to_products(all_products, existing=existing_skus)   # collisions across the whole drive
+    if existing_skus is not None:                              # running map across catalogues published one by one
+        from app.unified_sku_wiring import sku_fields
+        for p in all_products:
+            if p.product_code:
+                existing_skus[p.product_code] = tuple(str(v) for v in sku_fields(p).values())
     crosswalk = [{"unified_id": p.unified_id, "product_id": (product_id_for(pdf_of[p.unified_id], p) if product_id_for
                                                              else (product_id_fn(pdf_of[p.unified_id], p.image_index)
                                                                    if product_id_fn else None)),
@@ -333,7 +340,7 @@ def process_drive_with_unified(drive_path, *, legacy: Optional[Callable] = None,
 
     return run_unified_flow(lambda: legacy(drive_path), env=env, listener_module=listener_module,
                             boundary_module=listener_module, boundary_kind="usb", prepare_stage=prepare,
-                            can_stage_after_failure=can_stage)
+                            can_stage_after_failure=can_stage, incremental=True)
 
 
 def _banner(env: Optional[Dict[str, str]], dry: bool) -> None:
@@ -365,6 +372,9 @@ def _log_report(report: Dict[str, Any], collector: DriveResultCollector, recorde
     per_pdf = report.get("per_pdf") or {}
     images = sum(int(v.get("images", 0) or 0) for v in per_pdf.values())
     with_meta = sum(1 for v in per_pdf.values() if str(v.get("status")) == "metadata_extracted")
+    for name, info in per_pdf.items():
+        print(f"[unified-metadata]   {name}: {info.get('status')} | images={info.get('images', 0)} | "
+              f"records={info.get('records', 0)}")
     print(f"[unified-metadata] Image extraction completed: {images} image(s) across {len(per_pdf)} catalogue(s)")
     print(f"[unified-metadata] UME metadata extraction completed: {with_meta} of {len(per_pdf)} catalogue(s) had a profile; "
           f"unsupported catalogues keep their images and are marked metadata_not_extracted (no text invented)")
@@ -382,6 +392,10 @@ def _log_report(report: Dict[str, Any], collector: DriveResultCollector, recorde
     rows = report.get("prepared_rows")
     upm = pub.get("unified_product_master") or {}
     print(f"[unified-metadata] Unified rows prepared: {rows if rows is not None else upm.get('submitted')}")
+    for rej in (upm.get("rejected") or [])[:3]:
+        print(f"[unified-metadata]   row rejected {rej.get('unified_id')}: {'; '.join(rej.get('reasons', []))[:200]}")
+    if (upm.get("rejected") or []) and len(upm["rejected"]) > 3:
+        print(f"[unified-metadata]   ... and {len(upm['rejected']) - 3} more rejected row(s) (see publish_report.json)")
     enr = pub.get("master_enrichment") or {}
     compat = recorder.master_rows if (dry and recorder is not None) else len(collector)
     print(f"[unified-metadata] Legacy MASTER writes for unified records: text_writes={enr.get('text_writes', 'n/a') if not enr.get('enabled') else 'enabled'}"

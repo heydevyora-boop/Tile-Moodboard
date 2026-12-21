@@ -43,7 +43,7 @@ def load_env_once() -> None:
 def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, str]] = None, listener_module: Any = None,
                      boundary_module: Any = None, boundary_kind: str = "usb",
                      prepare_stage: Optional[Callable[[Any, DriveResultCollector, bool], Optional[Dict[str, Any]]]] = None,
-                     can_stage_after_failure: bool = True) -> Any:
+                     can_stage_after_failure: bool = True, incremental: bool = False) -> Any:
     """Run ONE legacy extraction under the unified workflow and return the legacy result unchanged.
 
     * flag off  -> ``legacy_call()`` and nothing else (a DISABLED notice says so).
@@ -67,6 +67,32 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
     previous = getattr(listener_module, "DRIVE_UPLOAD_LISTENER", None) if listener_module is not None else None
     if listener_module is not None:
         listener_module.DRIVE_UPLOAD_LISTENER = collector.record   # the legacy uploader's own result, per tile, this run
+    staged: set = set()                     # catalogues already published, one by one, while the legacy run was going
+    running_skus: Dict[str, Any] = {}       # SKUs accepted so far: later catalogues are collision-checked against them
+
+    def stage_pdf(pdf: Any) -> None:
+        try:
+            stage = dict(prepare_stage(None, collector, dry))
+            stage.pop("pdfs", None)
+            root = stage.pop("output_root")
+            report = hook.run_unified_staging([pdf], root, started, env=env, collector=collector, dry_recorder=recorder,
+                                              existing_skus=running_skus, **stage)
+            hook._log_report(report, collector, recorder, dry)
+            staged.add(os.path.normcase(os.path.abspath(str(pdf))))
+        except Exception as exc:  # noqa: BLE001 -- a publishing problem never stops the extraction of the next catalogue
+            print(f"[unified-metadata] could not publish {os.path.basename(str(pdf))} yet: {type(exc).__name__}: {exc}")
+
+    wrapped_target, original_process_pdf = None, None
+    if incremental and prepare_stage is not None and listener_module is not None and hasattr(listener_module, "process_pdf"):
+        wrapped_target, original_process_pdf = listener_module, listener_module.process_pdf
+
+        def process_pdf_then_publish(*a: Any, **k: Any) -> Any:
+            out = original_process_pdf(*a, **k)
+            pdf = k.get("pdf_path", a[0] if a else None)
+            if pdf is not None:
+                stage_pdf(pdf)              # the catalogue just finished: its rows appear in the sheet NOW, not at the very end
+            return out
+        wrapped_target.process_pdf = process_pdf_then_publish
     result, interrupted = None, None
     try:
         if dry and boundary_module is not None:
@@ -78,6 +104,8 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
     except BaseException as exc:  # noqa: BLE001 -- Ctrl+C / crash: publish what finished, then re-raise unchanged
         interrupted = exc
     finally:
+        if wrapped_target is not None:
+            wrapped_target.process_pdf = original_process_pdf
         if listener_module is not None:
             listener_module.DRIVE_UPLOAD_LISTENER = previous
     if interrupted is not None:
@@ -92,9 +120,14 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
         else:
             stage = dict(stage)
             pdfs, output_root = stage.pop("pdfs"), stage.pop("output_root")
-            report = hook.run_unified_staging(pdfs, output_root, started, env=env, collector=collector,
-                                              dry_recorder=recorder, **stage)
-            hook._log_report(report, collector, recorder, dry)
+            pdfs = [p for p in pdfs if os.path.normcase(os.path.abspath(str(p))) not in staged]
+            if staged and not pdfs:
+                print(f"[unified-metadata] all {len(staged)} catalogue(s) were already published as they finished")
+            else:
+                report = hook.run_unified_staging(pdfs, output_root, started, env=env, collector=collector,
+                                                  dry_recorder=recorder, existing_skus=running_skus if staged else None,
+                                                  **stage)
+                hook._log_report(report, collector, recorder, dry)
     except Exception as exc:  # noqa: BLE001 -- never break the production run
         print(f"[unified-metadata] hook failed, legacy result unaffected: {type(exc).__name__}: {exc}")
     if interrupted is not None:
