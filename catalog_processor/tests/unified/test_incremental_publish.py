@@ -160,8 +160,16 @@ class PerTile(TwoCatalogueDrive):
         self.assertEqual([c[2:] for c in self.tile_counts], [(0, 1), (1, 2), (2, 3), (3, 4)])   # +1 row per tile, in order
         self.assertEqual(len(upm(self.svc)), 4)
         self.assertIn("per-tile publishing ON", log)
-        self.assertIn("all tiles already published one by one", log)
+        self.assertIn("all tiles handled one by one", log)
         self.assertNotIn("Unified rows published", log.split("per-tile publishing ON")[1].split("already published one by one")[-1])
+
+    def test_a_tile_without_a_printed_name_is_held_back_not_written_and_not_retried(self):
+        self.names = lambda pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False: {"records": []}
+        (_res, log) = self.go()
+        self.assertEqual(len(upm(self.svc)), 0)
+        self.assertEqual(log.count("HELD BACK"), 4)
+        self.assertEqual(log.count("2 held back"), 2)            # per catalogue
+        self.assertNotIn("Unified rows prepared", log)             # no whole-PDF backfill repeated the same decision
 
     def test_dry_run_never_streams_to_the_sheet(self):
         self.go(env={"UNIFIED_METADATA_ENABLED": "true"})

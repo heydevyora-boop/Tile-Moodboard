@@ -147,7 +147,7 @@ class Repeatability(NoNet):
         e.go()
         self.assertEqual(len(add_sheets(svc)), 1)
         self.assertEqual(list(svc.tabs).count("UNIFIED_PRODUCT_MASTER"), 1)
-        ids = [r["Unified ID"] for r in upm(svc)]
+        ids = [r["Product ID"] for r in upm(svc)]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(len(upm(svc)), 3)
         self.assertEqual([r[:2] for r in svc.tabs["UNIFIED_PRODUCT_MASTER"]], [r[:2] for r in first_rows])

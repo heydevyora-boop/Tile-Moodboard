@@ -63,7 +63,14 @@ def run_chain(images, names, svc=None):
 
 
 def rows_by_uid(svc):
-    return {r[M.IDX["Unified ID"]]: dict(zip(M.UPM_COLUMNS, r)) for r in svc.tabs[M.UPM_TAB_NAME][1:]}
+    """Rows keyed by Product ID (the only identifier stored). Fixture Product IDs are P-<n> in input order; the helper also
+    exposes ``cat:pNNN:i01`` aliases (the engine's in-memory join key, never stored) so the assertions stay readable."""
+    out = {}
+    for r in svc.tabs[M.UPM_TAB_NAME][1:]:
+        d = dict(zip(M.UPM_COLUMNS, r))
+        out[d["Product ID"]] = d
+        out[f"cat:p{int(d['Catalogue Page']):03d}:i01"] = d
+    return out
 
 
 class LegacyTextCannotReachTheSheet(unittest.TestCase):
@@ -89,28 +96,23 @@ class LegacyTextCannotReachTheSheet(unittest.TestCase):
     def test_missing_engine_metadata_stays_blank_no_legacy_fallback(self):
         svc, rep, _ = run_chain(self.images, [name("r1", 8, (0, 0, 100, 100), "Craft Dior Thunder")])
         rows = rows_by_uid(svc)
-        unmatched = rows["cat:p009:i01"]
-        for col in ("Product Name", "Brand", "Collection", "Size", "Finish", "Colour / Variant", "Thickness",
-                    "Product Code / SKU"):
-            self.assertEqual(unmatched[col], "", col)
-        self.assertEqual(unmatched["Metadata Status"], "no_metadata")
-        self.assertEqual(unmatched["Needs Review"], "TRUE")
-        self.assertNotIn("LEGACY", repr(unmatched))
-        # the image itself is still attached to its own Drive URL
-        self.assertTrue(unmatched["Drive Link"].endswith("/view"))
+        # the image whose name could not be matched is NOT written as a nameless row, and no legacy text fills the gap
+        self.assertNotIn("cat:p009:i01", rows)
+        self.assertEqual(len(rows) // 2, 1)
+        self.assertNotIn("LEGACY", repr(svc.tabs[M.UPM_TAB_NAME]))
+        self.assertTrue(any(x["page"] == 9 for x in rep["rejected"]))
 
-    def test_uncertain_metadata_is_needs_review_and_never_promoted(self):
+    def test_uncertain_metadata_is_never_promoted_and_never_written_nameless(self):
         names = [name("r1", 8, (0, 0, 100, 100), "Craft Dior Thunder", status="needs_review"),
                  name("r2", 9, (0, 0, 100, 100), None, status="needs_review", candidate_names=["Craft Iris Gre?"])]
-        svc, rep, _ = run_chain(self.images, names)
-        rows = rows_by_uid(svc)
-        for uid in ("cat:p008:i01", "cat:p009:i01"):
-            self.assertEqual(rows[uid]["Needs Review"], "TRUE")
-            self.assertEqual(rows[uid]["Verification Status"], "needs_review")
-            self.assertNotEqual(rows[uid]["Metadata Status"], "verified")
-            self.assertEqual(rows[uid]["Product Code / SKU"], "")
-        self.assertEqual(rows["cat:p008:i01"]["Product Name"], "")             # not promoted from candidate
-        self.assertEqual(rows["cat:p009:i01"]["Candidate Names"], "Craft Iris Gre?")
+        svc, rep, products = run_chain(self.images, names)
+        # an uncertain name is not promoted to Product Name, and a record with no printed Product Name is HELD BACK:
+        # nothing is written for it, no candidate / legacy text is used, and the reason is reported.
+        self.assertEqual([p.product_name for p in products], [None, None])
+        self.assertEqual(rep["inserted"], 0)
+        self.assertEqual(sorted(x["page"] for x in rep["rejected"]), [8, 9])
+        self.assertTrue(all("Product Name" in " ".join(x["reasons"]) for x in rep["rejected"]))
+        self.assertEqual(svc.tabs[M.UPM_TAB_NAME][1:] if svc.tabs.get(M.UPM_TAB_NAME) else [], [])
 
     def test_printed_spelling_is_preserved_exactly(self):
         odd = "Craft  Bottochino  (Natural)"
@@ -123,7 +125,8 @@ class LegacyTextCannotReachTheSheet(unittest.TestCase):
 
         class LegacyObj:
             unified_id, product_name = "y:p001:i01", "LEGACY OCR NAME"
-        rep = w.upsert([legacy_dict, LegacyObj(), prod(uid="ok:p001:i01")], product_ids={}, drive_results={})
+        rep = w.upsert([legacy_dict, LegacyObj(), prod(uid="ok:p001:i01")], product_ids={"ok:p001:i01": "P-OK"},
+                       drive_results={})
         self.assertEqual(rep["inserted"], 1)
         self.assertEqual(len(rep["rejected"]), 2)
         for r in rep["rejected"]:
@@ -165,7 +168,7 @@ class ImagesStillMatchMetadata(unittest.TestCase):
         self.assertEqual((rep["inserted"], rep["errors"], rep["rejected"]), (3, [], []))
         rows = rows_by_uid(svc)
         for n, p in enumerate(products, 1):
-            r = rows[p.unified_id]
+            r = rows[f"P-{n}"]
             self.assertEqual(r["Product Name"], f"Tile Number {p.original_page}")
             self.assertEqual(r["Image SHA256"], f"{p.original_page:064x}")
             self.assertEqual(r["Image File"], f"f_{p.original_page}_1.png")
@@ -178,7 +181,7 @@ class ImagesStillMatchMetadata(unittest.TestCase):
         images = [image(3, 1, "c" * 64, (0, 0, 100, 100), "f.png")]
         svc, _, _ = run_chain(images, [name("r", 3, (0, 0, 100, 100), "Craft Dior Thunder", collection="Carving")])
         r = list(rows_by_uid(svc).values())[0]
-        self.assertEqual(r["Unified ID"], "cat:p003:i01")
+        self.assertNotIn("Unified ID", r)                       # there is no stored Unified ID
         self.assertEqual(r["Product ID"], "P-1")
         self.assertNotEqual(r["Product Code / SKU"], r["Product ID"])
 

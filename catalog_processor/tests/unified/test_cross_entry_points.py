@@ -314,7 +314,7 @@ class EveryCatalogueCommand(NoNet):
                         self.assertNotIn(guess, " | ".join(str(v) for v in row.values()), r.name)
                     self.assertRegex(row["Product Code / SKU"], SKU_RE, r.name)
                     self.assertNotEqual(row["Product Code / SKU"], row["Product ID"])
-                    self.assertNotEqual(row["Unified ID"], row["Product ID"])
+                    self.assertNotIn("Unified ID", row)
                 self.assertEqual(len({x["Product Code / SKU"] for x in upm(c.svc)}), 1)   # same product repeated -> same SKU
 
     # 4 + 6 --------------------------------------------------------------------------------
@@ -368,12 +368,10 @@ class EveryCatalogueCommand(NoNet):
             with self.subTest(route=r.name):
                 c = r.run(dry=False, pdf=OTHER_PDF)
                 rows = upm(c.svc)
-                self.assertEqual(len(rows), 3, f"{r.name}: images must still be published")
-                for row in rows:
-                    self.assertFalse(row["Product Name"], r.name)
-                    self.assertFalse(row["Product Code / SKU"], r.name)
-                    self.assertNotIn("ORACLE", json.dumps(row))
-                    self.assertTrue(row["Drive Link"].startswith("https://drive.google.com/"), r.name)
+                # a catalogue without a profile has no printed product names: its images are still extracted and uploaded
+                # to Drive, but NO nameless row is written to UNIFIED_PRODUCT_MASTER and nothing is invented.
+                self.assertEqual(rows, [], f"{r.name}: no nameless rows may be written")
+                self.assertNotIn("ORACLE", json.dumps(c.svc.tabs.get("UNIFIED_PRODUCT_MASTER", [])))
                 self.assertFalse(c.names_calls, f"{r.name}: UME must not guess a profile for an unknown catalogue")
 
     def test_one_activation_mechanism_for_every_command(self):

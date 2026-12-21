@@ -83,6 +83,9 @@ class UnifiedProduct:
     sku_issues: List[str] = field(default_factory=list)
     sku_candidate: Optional[str] = None        # what the SKU would have been (collision review); not exported
     sku_repeat_of: Optional[str] = None        # unified_id of the first record of the SAME product (kept as own record)
+    # as printed in the catalogue, exactly as the name engine read it (never composed / corrected)
+    printed_text: str = ""
+    sub_collection: Optional[str] = None       # only when the engine record carries one; never inferred
 
     @property
     def missing_fields(self) -> List[str]:

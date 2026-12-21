@@ -10,8 +10,8 @@ Unified Metadata Engine   -> owns ALL product text. Every text column below is r
 Missing/uncertain metadata is written blank / ``needs_review`` with a reason. It is never filled from a legacy
 source, never autocorrected, never invented, and a SKU exists only when the approved SKU rules produced one.
 
-The first 31 columns are UNIFIED_STAGING_COLUMNS in their existing order (no silent field loss); new columns are
-appended after them so every earlier column keeps its position. Product ID, Unified ID and SKU stay separate.
+UPM-v2: the first 15 columns are the owner's required product fields. Product ID is the ONLY unique product identifier
+(there is no Unified ID column); SKU stays a separate commercial code. A row without a printed Product Name is never written.
 Reserved columns (Colour, Texture, Surface Type, Pattern / Design, Other Printed Attributes) are filled only if the
 engine's record carries that attribute; today it does not, so they are blank -- never inferred.
 """
@@ -22,25 +22,30 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from app.unified_drive_handoff import DriveResult, LINKED_STATUSES, file_id_from_url
-from app.unified_record import UNIFIED_STAGING_COLUMNS, UnifiedProduct
+from app.unified_record import UnifiedProduct
 
 UPM_TAB_NAME = "UNIFIED_PRODUCT_MASTER"          # default worksheet name
 ENV_WORKSHEET = "UNIFIED_PRODUCT_MASTER_WORKSHEET"  # override WITHOUT a code change
-UPM_SCHEMA_VERSION = "UPM-v1"
+UPM_SCHEMA_VERSION = "UPM-v2"
 
 #: Tabs the new writer must never touch (existing production tabs + the staging tab).
 PROTECTED_TABS = frozenset({"BRANDS", "CATALOGS", "MASTER", "SANITARY", "FAUCETS", "BASINS", "WC", "FLUSH_PLATES",
                             "SETTINGS", "UNIFIED_STAGING"})
 
-NEW_COLUMNS = [
-    "Product ID", "Drive File ID", "Image Format", "Image Width", "Image Height",
-    "Bbox Recovered", "Needs Review", "Review Reason",
+#: UPM-v2. The first 15 columns are the owner's required product fields in the owner's order. There is NO separate
+#: Unified ID and NO Image Index column: Product ID is the one unique product identifier (the row key).
+UPM_COLUMNS: List[str] = [
+    "Product ID", "Brand", "Product Name", "Catalogue", "Collection", "Sub-Collection", "Series", "Size", "Thickness",
+    "Finish", "Colour / Variant", "Catalogue Page", "Product Code / SKU", "Drive Link", "Original Printed Text",
+    # supporting / audit columns
+    "PDF Name", "Image File", "Image SHA256", "Drive File ID", "Drive Link Status", "Catalogue Source",
+    "Collection Source", "Method", "Confidence", "Verification Status", "Association Basis", "Flags",
+    "Candidate Names", "Missing Fields", "Duplicate Of", "Notes", "SKU Status", "SKU Issues",
+    "Image Format", "Image Width", "Image Height", "Bbox Recovered", "Needs Review", "Review Reason",
     "Original Printed Dimensions", "Normalized Dimensions", "Length", "Width", "Measurement Unit",
     "Colour", "Texture", "Surface Type", "Pattern / Design", "Other Printed Attributes",
-    "Metadata Status", "Field Status", "Metadata Source", "Source Reference",
-    "Extraction Timestamp", "Schema Version",
+    "Metadata Status", "Field Status", "Metadata Source", "Source Reference", "Extraction Timestamp", "Schema Version",
 ]
-UPM_COLUMNS: List[str] = list(UNIFIED_STAGING_COLUMNS) + NEW_COLUMNS
 IDX: Dict[str, int] = {c: i for i, c in enumerate(UPM_COLUMNS)}
 assert len(UPM_COLUMNS) == len(set(UPM_COLUMNS)) == 55
 
@@ -165,12 +170,22 @@ def build_row(product: Any, *, product_id: Optional[str] = None, drive: Optional
     fs = field_statuses(p)
     dims = parse_dimensions(p.size)
     linked = bool(drive and drive.status in LINKED_STATUSES and drive.url)
-    base = p.to_staging_row()
-    base[IDX["Drive Link"]] = drive.url if linked else ""
-    base[IDX["Drive Link Status"]] = (drive.status if drive else p.drive_link_status)
-    extra: Dict[str, Any] = {
-        "Product ID": product_id or "",
+    row: Dict[str, Any] = {
+        "Product ID": product_id or "", "Brand": p.brand or "", "Product Name": p.product_name or "",
+        "Catalogue": p.catalogue_name, "Collection": p.collection or "", "Sub-Collection": p.sub_collection or "",
+        "Series": p.series_name or "", "Size": p.size or "", "Thickness": p.thickness or "", "Finish": p.finish or "",
+        "Colour / Variant": p.colour_variant or "", "Catalogue Page": p.original_page,
+        "Product Code / SKU": p.product_code or "", "Drive Link": drive.url if linked else "",
+        "Original Printed Text": p.printed_text or "",
+        "PDF Name": p.pdf_name, "Image File": p.image_file, "Image SHA256": p.image_sha256,
         "Drive File ID": (drive.file_id or file_id_from_url(drive.url)) if linked else "",
+        "Drive Link Status": (drive.status if drive else p.drive_link_status),
+        "Catalogue Source": p.catalogue_source, "Collection Source": p.collection_source or "",
+        "Method": p.method or "", "Confidence": "" if p.confidence is None else p.confidence,
+        "Verification Status": p.verification_status, "Association Basis": p.association_basis,
+        "Flags": "; ".join(p.flags), "Candidate Names": "; ".join(p.candidate_names),
+        "Missing Fields": ", ".join(p.missing_fields), "Duplicate Of": p.duplicate_of or "", "Notes": p.notes,
+        "SKU Status": p.sku_status, "SKU Issues": "; ".join(p.sku_issues),
         "Image Format": _image_format(p.image_file), "Image Width": p.image_width or "",
         "Image Height": p.image_height or "",
         "Bbox Recovered": "TRUE" if "bbox_recovered_by_pixel_match" in p.flags else "FALSE",
@@ -184,10 +199,10 @@ def build_row(product: Any, *, product_id: Optional[str] = None, drive: Optional
         "Other Printed Attributes": getattr(p, "other_attributes", None) or "",
         "Metadata Status": status, "Field Status": "; ".join(f"{k}={v}" for k, v in fs.items()),
         "Metadata Source": f"{METADATA_SOURCE}/{p.method}" if p.method not in (None, "", "None") else METADATA_SOURCE,
-        "Source Reference": f"{p.pdf_name} | p{p.original_page} | i{p.image_index} | {p.association_basis}",
+        "Source Reference": f"{p.pdf_name} | p{p.original_page} | {p.association_basis}",
         "Extraction Timestamp": extracted_at or now_utc(), "Schema Version": UPM_SCHEMA_VERSION,
     }
-    return base + [extra[c] for c in NEW_COLUMNS]
+    return [row[c] for c in UPM_COLUMNS]
 
 
 def validate_row(row: Sequence[Any]) -> List[str]:
@@ -196,15 +211,15 @@ def validate_row(row: Sequence[Any]) -> List[str]:
         return [f"row has {len(row)} cells, schema has {len(UPM_COLUMNS)}"]
     t = lambda c: ("" if row[IDX[c]] is None else str(row[IDX[c]]).strip())
     p: List[str] = []
-    for c in ("Unified ID", "Catalogue", "PDF Name", "Image File", "Verification Status", "SKU Status",
+    for c in ("Product ID", "Product Name", "Catalogue", "PDF Name", "Image File", "Verification Status", "SKU Status",
               "Metadata Status", "Schema Version"):
         if not t(c):
             p.append(f"missing mandatory '{c}'")
-    if re.search(r"\s", t("Unified ID")):
-        p.append("Unified ID contains whitespace")
+    if re.search(r"\s", t("Product ID")):
+        p.append("Product ID contains whitespace")
     if t("Schema Version") and t("Schema Version") != UPM_SCHEMA_VERSION:
         p.append(f"unexpected Schema Version {t('Schema Version')!r}")
-    for c, lo in (("Original Page", 1), ("Image Index", 0)):
+    for c, lo in (("Catalogue Page", 1),):
         v = row[IDX[c]]
         if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().lstrip("-").isdigit())):
             p.append(f"'{c}' is not an integer")

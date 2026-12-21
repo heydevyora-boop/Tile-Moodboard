@@ -121,6 +121,10 @@ def join(images: List[ExtractedImage], name_records: List[Dict[str, Any]], *, ca
         rec.thickness = nr.get("thickness")
         rec.finish = nr.get("finish")
         rec.colour_variant = nr.get("colour_variant")
+        raw = nr.get("raw_text") or {}
+        rec.printed_text = " | ".join(f"{k}: {v}" for k, v in raw.items() if v and str(v).strip())
+        sub = (nr.get("extra") or {}).get("sub_collection")
+        rec.sub_collection = str(sub).strip() if sub and str(sub).strip() else None
         rec.method = nr.get("method")
         rec.confidence = nr.get("confidence")
         if img.bbox_recovered and rec.confidence is not None:

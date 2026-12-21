@@ -153,7 +153,8 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
             if pdf is not None:
                 if streamer is not None and streamer.covers_all_images(str(k.get("catalog_output_directory") or "")):
                     staged.add(os.path.normcase(os.path.abspath(str(pdf))))
-                    print(f"[unified-metadata] {os.path.basename(str(pdf))}: all tiles already published one by one")
+                    print(f"[unified-metadata] {os.path.basename(str(pdf))}: all tiles handled one by one "
+                          f"({len(streamer.done) - streamer.held} written, {streamer.held} held back: no printed Product Name)")
                 else:
                     stage_pdf(pdf)              # the catalogue just finished: its rows appear in the sheet NOW, not at the very end
             return out

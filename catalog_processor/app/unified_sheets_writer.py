@@ -6,9 +6,9 @@
   AND passes ``allow_live_google=True`` (nothing does today).
 * Only the ``UNIFIED_PRODUCT_MASTER`` tab can be addressed. The client refuses every protected tab name (MASTER, BRANDS,
   CATALOGS, ...), and tab creation is a single ``addSheet`` request that is only issued on explicit request.
-* Identity of a row = ``Unified ID`` (Product ID and SKU are separate columns, never keys). Idempotent upsert:
+* Identity of a row = ``Product ID`` (the only unique product identifier; SKU is a separate commercial code). Idempotent upsert:
   insert if absent, update in place if the image/metadata changed, skip if identical (the timestamp is ignored for
-  that comparison). A tab that already holds duplicate Unified IDs, or whose header differs from the schema, is
+  that comparison). A tab that already holds duplicate Product IDs, or whose header differs from the schema, is
   refused rather than "repaired".
 * Every record passes ``assert_metadata_authority`` + ``validate_row`` BEFORE it can reach the client; a rejected
   record is reported with its reasons and never written.
@@ -263,7 +263,8 @@ class UnifiedSheetsWriter:
     # ------------------------------------------------------------ preparation (pure)
     def prepare(self, products: Sequence[Any], *, product_ids: Optional[Mapping[str, str]] = None,
                 drive_results: Optional[Mapping[str, DriveResult]] = None, extracted_at: Optional[str] = None):
-        """-> ([(unified_id, row)], rejected). Authority + validation gate; one row per Unified ID per batch."""
+        """-> ([(product_id, row)], rejected). Authority + validation gate; one row per Product ID per batch.
+        A record without a printed Product Name (or without a Product ID) is rejected, never written."""
         stamp = extracted_at or now_utc()
         rejected: List[Dict[str, Any]] = []
         first: Dict[str, List[Any]] = {}
@@ -274,18 +275,20 @@ class UnifiedSheetsWriter:
                 row = build_row(rec, product_id=(product_ids or {}).get(uid), drive=(drive_results or {}).get(uid),
                                 extracted_at=stamp)
             except AuthorityError as e:
-                rejected.append({"unified_id": uid, "reasons": [f"not engine metadata: {e}"]})
+                rejected.append({"record": uid, "reasons": [f"not engine metadata: {e}"]})
                 poisoned.add(uid)
                 continue
             problems = validate_row(row)
             if problems:
-                rejected.append({"unified_id": uid, "reasons": problems})
+                rejected.append({"record": uid, "page": getattr(rec, "original_page", None),
+                                 "image_file": getattr(rec, "image_file", None), "reasons": problems})
                 poisoned.add(uid)
                 continue
-            if uid in first and comparable(first[uid]) != comparable(row):
-                rejected.append({"unified_id": uid, "reasons": ["duplicate Unified ID with different content in one batch"]})
-                poisoned.add(uid)
-            first.setdefault(uid, row)
+            pid = str(row[IDX["Product ID"]]).strip()
+            if pid in first and comparable(first[pid]) != comparable(row):
+                rejected.append({"record": uid, "reasons": ["duplicate Product ID with different content in one batch"]})
+                poisoned.add(pid)
+            first.setdefault(pid, row)
         return [(u, r) for u, r in first.items() if u not in poisoned], rejected
 
     # ------------------------------------------------------------ write
@@ -293,11 +296,11 @@ class UnifiedSheetsWriter:
         rows = run_bounded(self.client.get_rows, retries=self.retries, delay=self.delay)
         idx: Dict[str, int] = {}
         for n, r in enumerate(rows, start=2):
-            uid = str(r[IDX["Unified ID"]]).strip() if len(r) > IDX["Unified ID"] else ""
+            uid = str(r[IDX["Product ID"]]).strip() if len(r) > IDX["Product ID"] else ""
             if not uid:
                 continue
             if uid in idx:
-                raise SchemaError(f"{UPM_TAB_NAME} already holds duplicate Unified ID {uid!r}: refusing to write")
+                raise SchemaError(f"{UPM_TAB_NAME} already holds duplicate Product ID {uid!r}: refusing to write")
             idx[uid] = n
         return idx, rows
 
@@ -311,11 +314,13 @@ class UnifiedSheetsWriter:
         if self.client is None:
             for uid, _ in valid:
                 rep["inserted"] += 1
-                rep["planned"].append({"unified_id": uid, "action": "insert"})
+                rep["planned"].append({"product_id": uid, "action": "insert"})
             return rep
         header = run_bounded(self.client.get_header, retries=self.retries, delay=self.delay)
         if header and list(header) != UPM_COLUMNS:
-            raise SchemaError("tab header does not match UPM_COLUMNS (refusing to write)")
+            raise SchemaError(
+                "the UNIFIED_PRODUCT_MASTER header is not the current UPM-v2 layout (an older test layout is probably "
+                "still there). Nothing was overwritten. Clear that tab's rows (or delete the tab), then run again.")
         idx, existing = self._index()
         if not header and not self.dry_run and valid:
             run_bounded(self.client.set_header, UPM_COLUMNS, retries=self.retries, delay=self.delay)
@@ -330,7 +335,7 @@ class UnifiedSheetsWriter:
             if action == "unchanged":
                 rep["unchanged"] += 1
                 continue
-            rep["planned"].append({"unified_id": uid, "action": action})
+            rep["planned"].append({"product_id": uid, "action": action})
             if self.dry_run:
                 rep["inserted" if action == "insert" else "updated"] += 1
                 continue
@@ -339,7 +344,7 @@ class UnifiedSheetsWriter:
                     run_bounded(self.client.update_row, idx[uid], row, retries=self.retries, delay=self.delay)
                     rep["updated"] += 1
                 except StagingError as e:
-                    rep["errors"].append({"unified_id": uid, "error": str(e), "kind": type(e).__name__})
+                    rep["errors"].append({"product_id": uid, "error": str(e), "kind": type(e).__name__})
             else:
                 to_append.append((uid, row))
         if to_append:
@@ -354,8 +359,8 @@ class UnifiedSheetsWriter:
             state["n"] += 1
             todo = items
             if state["n"] > 1:
-                present = {str(r[IDX["Unified ID"]]).strip() for r in self.client.get_rows()
-                           if len(r) > IDX["Unified ID"]}
+                present = {str(r[IDX["Product ID"]]).strip() for r in self.client.get_rows()
+                           if len(r) > IDX["Product ID"]}
                 todo = [(u, r) for u, r in items if u not in present]
             if not todo:
                 return "already_written"
@@ -370,4 +375,4 @@ class UnifiedSheetsWriter:
             rep["inserted"] += len(items)
         except StagingError as e:
             for uid, _ in items:
-                rep["errors"].append({"unified_id": uid, "error": str(e), "kind": type(e).__name__})
+                rep["errors"].append({"product_id": uid, "error": str(e), "kind": type(e).__name__})

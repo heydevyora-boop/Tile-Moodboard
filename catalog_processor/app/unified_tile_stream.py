@@ -25,6 +25,7 @@ class TileStreamer:
         self.pages: Dict[int, List[Dict[str, Any]]] = {}
         self.done: Set[Tuple[int, int]] = set()
         self.failed = 0
+        self.held = 0
         self._svc: Any = None
         factory = self.kw.get("service_factory")
         if factory is not None:                       # one Sheets service for the whole run, not one per tile
@@ -37,7 +38,7 @@ class TileStreamer:
     def begin(self, pdf_path: Any) -> None:
         self.pdf = str(pdf_path)
         self.profile = self.hook.select_profile(os.path.basename(self.pdf))
-        self.pages, self.done, self.failed = {}, set(), 0
+        self.pages, self.done, self.failed, self.held = {}, set(), 0, 0
         if self.profile is None:
             print(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile, per-tile publishing skipped")
 
@@ -94,15 +95,23 @@ class TileStreamer:
                                     service_factory=self.kw.get("service_factory"),
                                     backend_sync_fn=self.kw.get("backend_sync_fn"),
                                     brand_by_uid=({pr.unified_id: brand_fn(self.pdf) for pr in products} if brand_fn else {}))
-            status = rep.get("publish_status")
-            ok = str(status).upper() == "SUCCESS"
-            print(f"[unified-metadata] tile p{page}/i{idx} {os.path.basename(self.pdf)} -> UNIFIED_PRODUCT_MASTER "
-                  f"{'written' if ok else 'NOT written (' + str(status) + ')'}")
-            if ok:
+            u = rep.get("unified_product_master") or {}
+            wrote = int(u.get("inserted", 0)) + int(u.get("updated", 0)) + int(u.get("unchanged", 0))
+            held = u.get("rejected") or []
+            where = f"p{page} {os.path.basename(self.pdf)}"
+            if wrote and not u.get("errors") and not u.get("error"):
+                print(f"[unified-metadata] tile {where} -> UNIFIED_PRODUCT_MASTER written ({product_id})")
                 self.done.add((page, idx))
-            else:
-                self.failed += 1
-            return ok
+                return True
+            if held and not u.get("errors") and not u.get("error") and not wrote:
+                why = "; ".join(sorted({r for x in held for r in x.get("reasons", [])}))[:200]
+                print(f"[unified-metadata] tile {where} HELD BACK (not written, image stays in Drive): {why}")
+                self.held += 1
+                self.done.add((page, idx))          # a decided outcome: the end-of-PDF backfill would reach the same answer
+                return False
+            print(f"[unified-metadata] tile {where} NOT written ({rep.get('publish_status')}); retried when the PDF ends")
+            self.failed += 1
+            return False
         except Exception as exc:  # noqa: BLE001 -- never stops the extraction; the end-of-PDF backfill retries it
             self.failed += 1
             print(f"[unified-metadata] tile publish failed ({type(exc).__name__}: {exc}); will be retried when the PDF ends")

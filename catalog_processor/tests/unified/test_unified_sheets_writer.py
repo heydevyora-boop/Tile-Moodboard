@@ -135,7 +135,6 @@ class Upsert(NoNetwork):
         prods, ids, drv = batch(3)
         w.upsert(prods, product_ids=ids, drive_results=drv)
         for r, p in zip(svc.tabs[M.UPM_TAB_NAME][1:], prods):
-            self.assertEqual(r[M.IDX["Unified ID"]], p.unified_id)
             self.assertEqual(r[M.IDX["Image SHA256"]], p.image_sha256)
             self.assertEqual(r[M.IDX["Drive Link"]], drv[p.unified_id].url)
             self.assertEqual(r[M.IDX["Drive File ID"]], drv[p.unified_id].file_id)

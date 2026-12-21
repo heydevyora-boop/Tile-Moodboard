@@ -111,8 +111,10 @@ class LiveFlow(NoNet):
         rows = upm(svc)
         self.assertEqual(len(rows), 3)
         for r in rows:
-            i = int(r["Image Index"])
-            self.assertEqual(r["Original Page"], 3)
+            i = int(r["Product ID"].rsplit("-", 1)[1])
+            self.assertEqual(int(r["Catalogue Page"]), 3)
+            self.assertNotIn("Unified ID", r)
+            self.assertNotIn("Image Index", r)
             self.assertEqual(r["Product ID"], f"SERON-DEMO-{i:04d}")
             self.assertEqual(r["Drive Link"], f"https://drive.google.com/file/d/{file_id(i)}/view")   # ITS OWN url
             self.assertEqual(r["Drive File ID"], file_id(i))
@@ -122,7 +124,7 @@ class LiveFlow(NoNet):
             self.assertEqual(r["Brand"], "Seron")
             self.assertEqual(r["Collection"], "Universal Collection")
             self.assertEqual(r["Metadata Source"], "unified_metadata_engine/Text")
-            self.assertNotEqual(len({r["Unified ID"], r["Product ID"], r["Product Code / SKU"]}), 1)
+            self.assertNotEqual(r["Product ID"], r["Product Code / SKU"])
         # --- MASTER: text cells filled, schema + everything else untouched
         self.assertEqual(svc.tabs["MASTER"][0], HEADER)
         self.assertEqual(len(HEADER), 47)

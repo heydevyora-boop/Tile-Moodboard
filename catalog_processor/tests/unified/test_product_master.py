@@ -17,17 +17,22 @@ def row_of(p, **kw):
 
 
 class Schema(unittest.TestCase):
-    def test_first_31_columns_are_the_staging_schema_in_order(self):
-        self.assertEqual(M.UPM_COLUMNS[:31], UNIFIED_STAGING_COLUMNS)
+    def test_first_15_columns_are_the_owners_required_fields_in_order(self):
+        self.assertEqual(M.UPM_COLUMNS[:15], [
+            "Product ID", "Brand", "Product Name", "Catalogue", "Collection", "Sub-Collection", "Series", "Size",
+            "Thickness", "Finish", "Colour / Variant", "Catalogue Page", "Product Code / SKU", "Drive Link",
+            "Original Printed Text"])
+        self.assertNotIn("Unified ID", M.UPM_COLUMNS)        # Product ID is the only unique identifier
+        self.assertNotIn("Image Index", M.UPM_COLUMNS)
         self.assertEqual(len(M.UPM_COLUMNS), 55)
         self.assertEqual(len(set(M.UPM_COLUMNS)), 55)
 
     def test_every_required_field_has_a_column(self):
-        need = ["Product ID", "Unified ID", "Product Code / SKU", "Product Name", "Brand", "Collection", "Series",
+        need = ["Product ID", "Sub-Collection", "Original Printed Text", "Product Code / SKU", "Product Name", "Brand", "Collection", "Series",
                 "Original Printed Dimensions", "Normalized Dimensions", "Length", "Width", "Thickness",
                 "Measurement Unit", "Finish", "Colour", "Colour / Variant", "Texture", "Surface Type",
-                "Pattern / Design", "Other Printed Attributes", "Catalogue", "PDF Name", "Original Page",
-                "Image Index", "Image File", "Image Format", "Image Width", "Image Height", "Image SHA256",
+                "Pattern / Design", "Other Printed Attributes", "Catalogue", "PDF Name", "Catalogue Page",
+                "Image File", "Image Format", "Image Width", "Image Height", "Image SHA256",
                 "Drive Link", "Drive File ID", "Verification Status", "Confidence", "Association Basis",
                 "Bbox Recovered", "Needs Review", "Review Reason", "Source Reference", "Extraction Timestamp",
                 "Schema Version", "Metadata Status", "Field Status", "Metadata Source"]
@@ -44,10 +49,10 @@ class Schema(unittest.TestCase):
 class Builder(unittest.TestCase):
     def test_three_identifiers_stay_separate(self):
         r, d = row_of(prod())
-        self.assertEqual(d["Unified ID"], "cat:p001:i01")
+        self.assertNotIn("Unified ID", d)
         self.assertEqual(d["Product ID"], "SERON-CARV-0001")
         self.assertEqual(d["Product Code / SKU"], "SE-DIO-CR-800X1600-MAT")
-        self.assertEqual(len({d["Unified ID"], d["Product ID"], d["Product Code / SKU"]}), 3)
+        self.assertNotEqual(d["Product ID"], d["Product Code / SKU"])
 
     def test_image_and_drive_fields(self):
         r, d = row_of(prod())
@@ -71,8 +76,8 @@ class Builder(unittest.TestCase):
         r, d = row_of(prod(flags=["bbox_recovered_by_pixel_match"], association_basis="page+bbox+pixel_match 0.93"))
         self.assertEqual(d["Bbox Recovered"], "TRUE")
         self.assertEqual(d["Metadata Source"], "unified_metadata_engine/Text")
-        self.assertIn("c.pdf | p1 | i1 | page+bbox+pixel_match", d["Source Reference"])
-        self.assertEqual(d["Schema Version"], "UPM-v1")
+        self.assertIn("c.pdf | p1 | page+bbox+pixel_match", d["Source Reference"])
+        self.assertEqual(d["Schema Version"], "UPM-v2")
 
     def test_reserved_attributes_stay_blank(self):
         r, d = row_of(prod())
@@ -133,7 +138,7 @@ class StatusAndTraceability(unittest.TestCase):
                            size=None, finish=None, verification_status="needs_review", sku_status="not_applicable",
                            product_code=None, flags=["no_metadata_for_image"]))
         self.assertEqual(d["Metadata Status"], "no_metadata")
-        self.assertEqual(M.validate_row(r), [])
+        self.assertEqual(M.validate_row(r), ["missing mandatory 'Product Name'"])     # never written without a printed name
 
 
 class Validation(unittest.TestCase):
