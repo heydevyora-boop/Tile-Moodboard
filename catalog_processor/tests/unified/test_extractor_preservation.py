@@ -78,6 +78,16 @@ HUNK_PIPELINE_NEW = '''        # Same shared unified orchestration as usb_agent.
 '''
 HUNK_PIPELINE_OLD = '''        process_drive(drive)
 '''
+# console encoding only (same effect as `python -X utf8`); module-level, so no function is touched
+HUNK_UTF8_NEW = '''# Windows pipes/redirects default stdout to cp1252, which cannot print the checkmark below (UnicodeEncodeError). Same effect as
+# `python -X utf8`; inlined (not imported) so it runs before anything else prints. Output text is unchanged.
+for _console_stream in (sys.stdout, sys.stderr):
+    try:
+        _console_stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+'''
 
 
 class StaticPreservation(unittest.TestCase):
@@ -102,8 +112,8 @@ class StaticPreservation(unittest.TestCase):
     def test_reverting_the_three_documented_hunks_gives_the_base_file_exactly(self):
         reverted = self.cur.replace(HUNK_LISTENER_DEF, "", 1).replace(HUNK_LISTENER_CALL, "", 1)
         reverted = reverted.replace(HUNK_SYNC_NEW, HUNK_SYNC_OLD, 1).replace(HUNK_STRIP_NEW, HUNK_STRIP_OLD, 1)\
-            .replace(HUNK_PIPELINE_NEW, HUNK_PIPELINE_OLD, 1)
-        self.assertEqual(reverted, self.base, "main_step6_complete.py differs from the base beyond the 5 documented hunks")
+            .replace(HUNK_PIPELINE_NEW, HUNK_PIPELINE_OLD, 1).replace(HUNK_UTF8_NEW, "", 1)
+        self.assertEqual(reverted, self.base, "main_step6_complete.py differs from the base beyond the 6 documented hunks")
 
     def test_listener_is_defined_once_with_default_none_and_used_once(self):
         self.assertEqual(self.cur.count("DRIVE_UPLOAD_LISTENER = None"), 1)

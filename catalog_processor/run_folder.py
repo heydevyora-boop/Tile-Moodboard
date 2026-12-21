@@ -71,6 +71,8 @@ def setup_sheet() -> None:
 
 
 def main(argv=None) -> None:
+    from app.console_utf8 import ensure_utf8_console
+    ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
     args = sys.argv if argv is None else argv
     if "--setup-sheet" in args:
         setup_sheet()

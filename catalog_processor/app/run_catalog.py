@@ -87,4 +87,6 @@ def main():
 
 
 if __name__ == "__main__":
+    from app.console_utf8 import ensure_utf8_console
+    ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
     main()

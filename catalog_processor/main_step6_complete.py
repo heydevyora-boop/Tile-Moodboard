@@ -792,6 +792,14 @@ pyapi_router.add_api_route(
 app.include_router(pyapi_router)
 
 
+# Windows pipes/redirects default stdout to cp1252, which cannot print the checkmark below (UnicodeEncodeError). Same effect as
+# `python -X utf8`; inlined (not imported) so it runs before anything else prints. Output text is unchanged.
+for _console_stream in (sys.stdout, sys.stderr):
+    try:
+        _console_stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 # ============================================================
 # ENVIRONMENT
 # ============================================================

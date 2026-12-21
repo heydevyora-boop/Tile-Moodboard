@@ -87,6 +87,8 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
     * after the call (also after Ctrl+C / a crash) ``prepare_stage(result, collector, dry)`` supplies the pdfs, output root and
       image/Drive providers; the metadata engine, association, SKU, validation and publish stages then run once.
     """
+    from app.console_utf8 import ensure_utf8_console
+    ensure_utf8_console()                               # every route (USB, folder, CLI, all-catalogues): same as `python -X utf8`
     from app import unified_usb_hook as hook            # late: hook delegates here, never the other way at import time
     if not hook.flag_enabled(env):
         print(f"[unified-metadata] DISABLED ({hook.ENV_ENABLED} is not true): running the legacy pipeline only. Nothing is "

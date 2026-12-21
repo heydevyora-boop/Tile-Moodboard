@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 
@@ -21,9 +22,13 @@ def run_command(
 
     try:
 
+        # children inherit UTF-8 output (same as `python -X utf8`) so piping this command never kills a step on a non-ASCII char
+        child_env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+
         result = subprocess.run(
             command,
-            check=False
+            check=False,
+            env=child_env
         )
 
         if result.returncode != 0:
@@ -121,5 +126,8 @@ def main():
 
 
 if __name__ == "__main__":
+
+    from app.console_utf8 import ensure_utf8_console
+    ensure_utf8_console()
 
     main()
