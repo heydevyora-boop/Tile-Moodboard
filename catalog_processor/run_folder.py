@@ -4,6 +4,8 @@
     python run_folder.py "D:\\Catalogs\\Seron"  -> uses the path given
     python run_folder.py --dry-run "D:\\Seron"   -> TRUE dry-run: no Drive upload, no Sheets write, no backend/DB write;
                                                   writes local preview files (UNIFIED_PRODUCT_MASTER_PREVIEW.xlsx ...)
+    python run_folder.py --setup-sheet        -> only creates/prepares the UNIFIED_PRODUCT_MASTER tab + its 55-column header
+                                                  in the existing spreadsheet (no extraction, no data rows)
     python run_folder.py --live "D:\\Seron"      -> real run: Drive upload + rows into UNIFIED_PRODUCT_MASTER (existing
                                                   spreadsheet, one new tab). Needs GOOGLE_SHEET_ID in .env.
 
@@ -49,8 +51,31 @@ def resolve_folder(argv, ask=input) -> str:
     return folder
 
 
+def setup_sheet() -> None:
+    """--setup-sheet: create the tab (if missing) and write its header (if empty). Uses the existing .env + Google auth."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    except ImportError:
+        pass
+    from app.unified_sheets_writer import SpreadsheetConfigError, resolve_spreadsheet_id
+    try:
+        sid = resolve_spreadsheet_id(os.environ, None)
+    except SpreadsheetConfigError as exc:
+        raise SystemExit(str(exc))
+    from app.google_services import get_sheets_service
+    from app.unified_product_master import resolve_worksheet_name
+    from app.unified_sheet_setup import setup_unified_sheet
+    res = setup_unified_sheet(get_sheets_service(), sid, resolve_worksheet_name(os.environ))
+    print(f"UNIFIED_PRODUCT_MASTER setup: {res}")
+
+
 def main(argv=None) -> None:
-    rest, mode = split_flags(sys.argv if argv is None else argv)
+    args = sys.argv if argv is None else argv
+    if "--setup-sheet" in args:
+        setup_sheet()
+        return
+    rest, mode = split_flags(args)
     folder = resolve_folder(rest)
     apply_mode(mode)                                   # before the import: .env never overrides an already-set variable
     from app.unified_usb_hook import process_drive_with_unified   # imports main_step6_complete, which loads .env

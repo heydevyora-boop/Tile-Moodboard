@@ -129,6 +129,7 @@ class PerTile(TwoCatalogueDrive):
             fn = f"t{i}.png"; path = os.path.join(d, "images", fn); open(path, "wb").write(f"{stem}-{i}".encode())
             rows.append([pg, i, fn, 100, 100, i * 100, 0, i * 100 + 90, 90])
             before = len(upm(self.svc))
+            self.headers_seen.append((self.svc.tabs.get(M.UPM_TAB_NAME) or [[]])[0])
             url = f"https://drive.google.com/file/d/{stem[-3:].upper()}FILE{i}0000/view"
             self.mod.DRIVE_UPLOAD_LISTENER(f"{stem[-3:].upper()}-{i}", {"path": path, "filename": fn, "page": pg, "image_index": i,
                                            "image_type": "BASE", "width": 100, "height": 100,
@@ -153,6 +154,7 @@ class PerTile(TwoCatalogueDrive):
     def setUp(self):
         super().setUp()
         self.tile_counts = []
+        self.headers_seen = []
         self.mod.process_pdf = self.process_pdf
 
     def test_every_tile_is_written_immediately_and_nothing_is_written_twice(self):
@@ -162,6 +164,12 @@ class PerTile(TwoCatalogueDrive):
         self.assertIn("per-tile publishing ON", log)
         self.assertIn("all tiles handled one by one", log)
         self.assertNotIn("Unified rows published", log.split("per-tile publishing ON")[1].split("already published one by one")[-1])
+
+    def test_the_tab_and_its_header_exist_before_the_first_tile(self):
+        self.names = lambda pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False: {"records": []}
+        self.go()                                                    # even when every tile is held back
+        self.assertTrue(self.headers_seen)
+        self.assertTrue(all(h == M.UPM_COLUMNS for h in self.headers_seen))
 
     def test_a_tile_without_a_printed_name_is_held_back_not_written_and_not_retried(self):
         self.names = lambda pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False: {"records": []}

@@ -119,6 +119,18 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                 datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
             streamer = TileStreamer(hook, collector, env if env is not None else dict(os.environ), dry, sk, tile_run,
                                     running_skus, name_runner=sk.get("name_runner"))
+            try:                                   # the tab and its 55-column header are visible BEFORE the first tile
+                from app.unified_product_master import resolve_worksheet_name
+                from app.unified_sheet_setup import setup_unified_sheet
+                from app.unified_sheets_writer import resolve_spreadsheet_id
+                factory = sk.get("service_factory")
+                sid = resolve_spreadsheet_id(env if env is not None else os.environ, sk.get("spreadsheet_id"))   # refuses a tab name
+                if factory is not None and sid:
+                    res = setup_unified_sheet(factory(), sid, resolve_worksheet_name(env if env is not None else os.environ))
+                    print(f"[unified-metadata] sheet tab {res['tab']}: header {res['header']} ({res.get('columns', '?')} columns)"
+                          + (f" -- {res['note']}" if res.get("note") else ""))
+            except Exception as exc:  # noqa: BLE001 -- the run goes on; the first publish repeats the same check
+                print(f"[unified-metadata] sheet header setup skipped ({type(exc).__name__}: {exc})")
             print("[unified-metadata] per-tile publishing ON: every tile goes to UNIFIED_PRODUCT_MASTER right after its upload")
         except Exception as exc:  # noqa: BLE001
             streamer = None

@@ -134,6 +134,9 @@ def publish_unified(products: Sequence[Any], product_ids: Mapping[str, str], *, 
         rep["worksheet_plan"] = plan
         if plan.get("schema") == "incompatible":
             return {"written": False, "reason": "worksheet header is incompatible; no rows were written", **plan}
+        if plan.get("schema") == "empty":            # a new/empty tab shows the 55-column format from the first publish call on
+            from app.unified_sheet_setup import ensure_header
+            rep["header"] = ensure_header(service, spreadsheet_id, worksheet)
         writer = UnifiedSheetsWriter(SheetsApiClient(service, spreadsheet_id, worksheet), dry_run=False,
                                      spreadsheet_id=spreadsheet_id, production_ids=(), allow_live_google=True, delay=1)
         return writer.upsert(products, product_ids=product_ids, drive_results=drive, extracted_at=extracted_at)
