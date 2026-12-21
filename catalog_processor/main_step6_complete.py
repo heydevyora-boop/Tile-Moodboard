@@ -5721,7 +5721,14 @@ if __name__ == "__main__":
             "(example E:\\): "
         ).strip().strip('"').strip("'")
 
-        process_drive(drive)
+        # Same shared unified orchestration as usb_agent.py / run_folder.py (flag off = plain process_drive).
+        from app.unified_usb_hook import process_drive_with_unified
+        process_drive_with_unified(
+            drive,
+            legacy=process_drive,
+            listener_module=sys.modules[__name__],
+            legacy_module=sys.modules[__name__],
+        )
 
     else:
         print("")

@@ -66,6 +66,19 @@ HUNK_STRIP_OLD = '''        catalog_dir = (
             / pdf.stem
         )'''
 
+# fifth documented hunk: `python main_step6_complete.py --pipeline` goes through the shared unified orchestration
+HUNK_PIPELINE_NEW = '''        # Same shared unified orchestration as usb_agent.py / run_folder.py (flag off = plain process_drive).
+        from app.unified_usb_hook import process_drive_with_unified
+        process_drive_with_unified(
+            drive,
+            legacy=process_drive,
+            listener_module=sys.modules[__name__],
+            legacy_module=sys.modules[__name__],
+        )
+'''
+HUNK_PIPELINE_OLD = '''        process_drive(drive)
+'''
+
 
 class StaticPreservation(unittest.TestCase):
     def setUp(self):
@@ -88,8 +101,9 @@ class StaticPreservation(unittest.TestCase):
 
     def test_reverting_the_three_documented_hunks_gives_the_base_file_exactly(self):
         reverted = self.cur.replace(HUNK_LISTENER_DEF, "", 1).replace(HUNK_LISTENER_CALL, "", 1)
-        reverted = reverted.replace(HUNK_SYNC_NEW, HUNK_SYNC_OLD, 1).replace(HUNK_STRIP_NEW, HUNK_STRIP_OLD, 1)
-        self.assertEqual(reverted, self.base, "main_step6_complete.py differs from the base beyond the 4 documented hunks")
+        reverted = reverted.replace(HUNK_SYNC_NEW, HUNK_SYNC_OLD, 1).replace(HUNK_STRIP_NEW, HUNK_STRIP_OLD, 1)\
+            .replace(HUNK_PIPELINE_NEW, HUNK_PIPELINE_OLD, 1)
+        self.assertEqual(reverted, self.base, "main_step6_complete.py differs from the base beyond the 5 documented hunks")
 
     def test_listener_is_defined_once_with_default_none_and_used_once(self):
         self.assertEqual(self.cur.count("DRIVE_UPLOAD_LISTENER = None"), 1)

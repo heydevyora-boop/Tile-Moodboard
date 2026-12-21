@@ -1,7 +1,10 @@
 from pathlib import Path
 
-from app.catalog_pipeline import (
-    process_catalog
+# Every catalogue command goes through the ONE shared unified orchestration (app/unified_orchestrator.py). It runs this
+# pipeline's own extraction (app.catalog_pipeline.process_catalog) unchanged and then applies the Unified Metadata Engine and
+# publishes to UNIFIED_PRODUCT_MASTER. With UNIFIED_METADATA_ENABLED off it is a plain pass-through to process_catalog.
+from app.unified_orchestrator import (
+    process_catalog_with_unified as process_catalog
 )
 
 

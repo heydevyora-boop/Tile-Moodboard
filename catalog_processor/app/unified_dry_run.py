@@ -63,13 +63,20 @@ def _raiser(name: str):
 LEGACY_NAMES = ("get_drive_service", "get_sheets_service", "ensure_master_workbook", "get_or_create_folder", "upload_file",
                 "append_brand", "append_catalog", "append_product", "sync_master_product_to_backend",
                 "preflight_internal_sync", "mark_processed")
+# app.catalog_pipeline (run_catalog.py / run_all_catalogs.py): its Drive/Sheets entry points and persistent registries
+CLI_PIPELINE_NAMES = ("get_drive_service", "get_sheets_service", "_get_cached_drive_service", "_get_cached_sheets_service",
+                      "ensure_drive_catalog_structure", "_remove_empty_legacy_drive_status_folders", "_find_or_create_drive_folder",
+                      "_drive_upload_file", "_upload_catalog_source_manifest", "_append_sheet_record", "append_product_row")
+CLI_PIPELINE_REGISTRY_CONSTANTS = ("DUPLICATE_REGISTRY_FILE", "OLD_DUPLICATE_REGISTRY_FILE", "PRODUCT_REGISTRY_FILE",
+                                   "SOURCE_HASH_REGISTRY_FILE", "SOURCE_REFERENCE_REGISTRY_FILE", "DRIVE_FOLDER_REGISTRY_FILE")
 GOOGLE_SERVICES_NAMES = ("get_drive_service", "get_sheets_service", "ensure_master_workbook", "get_or_create_folder",
                          "upload_file", "append_brand", "append_catalog", "append_product", "append_unique_row")
 BACKEND_SYNC_NAMES = ("sync_master_product_to_backend",)
 
 
 @contextlib.contextmanager
-def dry_run_boundaries(legacy_mod: Any, rec: DryRunRecorder) -> Iterator[DryRunRecorder]:
+def dry_run_boundaries(legacy_mod: Any, rec: DryRunRecorder, kind: str = "usb") -> Iterator[DryRunRecorder]:
+    """``kind`` = "usb" (main_step6_complete) or "cli" (app.catalog_pipeline)."""
     def noop(name: str, ret: Any = None):
         def _fn(*args: Any, **kwargs: Any):
             rec.hit(name)
@@ -99,6 +106,35 @@ def dry_run_boundaries(legacy_mod: Any, rec: DryRunRecorder) -> Iterator[DryRunR
         "preflight_internal_sync": lambda *a, **k: (True, "Tile sync : DRY-RUN -- backend sync is disabled"),
         "mark_processed": noop("mark_processed"),
     }
+    def folders(*a: Any, **k: Any):
+        rec.hit("ensure_drive_catalog_structure")
+        return {key: "DRY_RUN_FOLDER" for key in ("brand_folder_id", "catalog_folder_id", "approved_folder_id",
+                                                   "review_folder_id", "rejected_folder_id", "source_folder_id")}
+
+    def cli_upload(file_path: Any, folder_id: Any = None, drive_service: Any = None, force_unique_name: bool = False):
+        import os
+        rec.hit("_drive_upload_file")
+        rec.uploads.append({"local_path": str(file_path), "planned_folder": "DRY_RUN"})
+        return {"id": "", "name": os.path.basename(str(file_path)), "url": "", "folder_id": folder_id}   # NO url
+
+    def cli_row(*a: Any, **k: Any):
+        rec.hit("_append_sheet_record")
+        rec.master_rows += 1
+        return True
+
+    cli_replacements = {
+        "get_drive_service": lambda *a, **k: _Blocked("drive_service"),
+        "get_sheets_service": lambda *a, **k: _Blocked("sheets_service"),
+        "_get_cached_drive_service": lambda *a, **k: _Blocked("drive_service"),
+        "_get_cached_sheets_service": lambda *a, **k: _Blocked("sheets_service"),
+        "ensure_drive_catalog_structure": folders,
+        "_remove_empty_legacy_drive_status_folders": noop("_remove_empty_legacy_drive_status_folders"),
+        "_find_or_create_drive_folder": noop("_find_or_create_drive_folder", "DRY_RUN_FOLDER"),
+        "_drive_upload_file": cli_upload,
+        "_upload_catalog_source_manifest": noop("_upload_catalog_source_manifest"),
+        "_append_sheet_record": cli_row,
+        "append_product_row": noop("append_product_row", True),
+    }
     saved: List[Any] = []
 
     def swap(obj: Any, name: str, value: Any) -> None:
@@ -106,6 +142,23 @@ def dry_run_boundaries(legacy_mod: Any, rec: DryRunRecorder) -> Iterator[DryRunR
             saved.append((obj, name, getattr(obj, name)))
             setattr(obj, name, value)
 
+    scratch = None
+    if kind == "cli":
+        import os
+        import shutil
+        import tempfile
+        # persistent duplicate/product/source registries: the run reads the REAL state but writes only to a scratch copy,
+        # so a dry-run can never make a later live run think its images are "already seen"
+        scratch = tempfile.mkdtemp(prefix="unified_dryrun_registries_")
+        for const in CLI_PIPELINE_REGISTRY_CONSTANTS:
+            cur = getattr(legacy_mod, const, None)
+            if cur is None:
+                continue
+            target = os.path.join(scratch, os.path.basename(str(cur)))
+            if os.path.isfile(str(cur)):
+                shutil.copy2(str(cur), target)
+            swap(legacy_mod, const, type(cur)(target) if not isinstance(cur, str) else target)
+        replacements = cli_replacements
     for name, repl in replacements.items():
         swap(legacy_mod, name, repl)
     # any OTHER already-loaded module reaching for the same functions must fail loudly, never write. Modules that are not
@@ -125,6 +178,9 @@ def dry_run_boundaries(legacy_mod: Any, rec: DryRunRecorder) -> Iterator[DryRunR
     finally:
         for obj, name, original in reversed(saved):
             setattr(obj, name, original)
+        if scratch:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- local preview artifacts

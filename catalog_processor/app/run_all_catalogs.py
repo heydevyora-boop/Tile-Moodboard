@@ -6,7 +6,8 @@ import traceback
 
 from dotenv import load_dotenv
 
-from app.catalog_pipeline import process_catalog
+# Shared unified orchestration (see app/unified_orchestrator.py): the same extraction, then UME + SKU + UNIFIED_PRODUCT_MASTER.
+from app.unified_orchestrator import process_catalog_with_unified as process_catalog
 
 
 # ============================================================

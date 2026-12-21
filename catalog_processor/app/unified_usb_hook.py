@@ -157,11 +157,18 @@ def log_page_scope(pdf_name: str, scope: Dict[str, Any]) -> None:
 
 
 def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, name_runner: Optional[Callable] = None,
-                      run_dir: str, allow_full: bool = False, use_gemini: bool = False) -> Dict[str, Any]:
-    """Unified records for ONE pdf from the legacy run's fresh output. No image extraction happens here."""
-    images = read_fresh_images(catalog_dir, started_ts)
+                      run_dir: str, allow_full: bool = False, use_gemini: bool = False,
+                      image_provider: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
+    """Unified records for ONE pdf from the legacy run's fresh output. No image extraction happens here.
+
+    ``image_provider(pdf_path) -> (images, images_dir)`` lets another pipeline (the command-line catalogue pipeline) supply
+    the images IT extracted; the default reads the USB pipeline's images.csv."""
+    if image_provider is not None:
+        images, images_dir = image_provider(pdf_path)
+    else:
+        images, images_dir = read_fresh_images(catalog_dir, started_ts), os.path.join(catalog_dir, "images")
     from app.unified_bbox_recovery import recover_missing_bboxes   # pure local pixel proof for bbox-less images
-    bbox_report = recover_missing_bboxes(pdf_path, images, os.path.join(catalog_dir, "images"))
+    bbox_report = recover_missing_bboxes(pdf_path, images, images_dir)
     profile = select_profile(os.path.basename(pdf_path))
     name_dicts: List[Dict[str, Any]] = []
     status = "no_profile_metadata_not_extracted"
@@ -195,7 +202,7 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
                         catalogue_name=cat_name, catalogue_source=cat_src,
                         profile_collection_hint=(profile or {}).get("collection"))
     return {"products": products, "join": jr, "profile": (profile or {}).get("catalog_id"), "status": status,
-            "images_dir": os.path.join(catalog_dir, "images"), "images": len(images), "bbox_recovery": bbox_report,
+            "images_dir": images_dir, "images": len(images), "bbox_recovery": bbox_report,
             "page_scope": scope}
 
 
@@ -208,7 +215,8 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
                         service_factory: Optional[Callable[[], Any]] = None, spreadsheet_id: Optional[str] = None,
                         backend_sync_fn: Optional[Callable[..., Any]] = None,
                         brand_fn: Optional[Callable[[str], str]] = None,
-                        dry_recorder: Any = None) -> Dict[str, Any]:
+                        dry_recorder: Any = None, image_provider: Optional[Callable[[str], Any]] = None,
+                        product_id_for: Optional[Callable[[str, Any], Optional[str]]] = None) -> Dict[str, Any]:
     env = os.environ if env is None else env
     dry = dry_run_enabled(env)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -225,7 +233,8 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
         stem = os.path.splitext(os.path.basename(pdf))[0].strip()     # same directory name the legacy run created
         try:
             r = build_pdf_records(pdf, os.path.join(output_root, stem), started_ts, name_runner=name_runner,
-                                  run_dir=os.path.join(run_dir, stem), allow_full=allow_full)
+                                  run_dir=os.path.join(run_dir, stem), allow_full=allow_full,
+                                  image_provider=image_provider)
         except Exception as exc:  # noqa: BLE001
             per_pdf[os.path.basename(pdf)] = {"status": f"skipped:{type(exc).__name__}:{exc}", "records": 0}
             continue
@@ -237,8 +246,9 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
                                           "records": len(r["products"]), "join": r["join"],
                                           "page_scope": r["page_scope"]}
     sku_report = apply_skus_to_products(all_products)          # one dataset-wide pass: collisions across the whole drive
-    crosswalk = [{"unified_id": p.unified_id, "product_id": (product_id_fn(pdf_of[p.unified_id], p.image_index)
-                                                             if product_id_fn else None),
+    crosswalk = [{"unified_id": p.unified_id, "product_id": (product_id_for(pdf_of[p.unified_id], p) if product_id_for
+                                                             else (product_id_fn(pdf_of[p.unified_id], p.image_index)
+                                                                   if product_id_fn else None)),
                   "sku": p.product_code or "", "sku_status": p.sku_status, "image_file": p.image_file,
                   "image_sha256": p.image_sha256} for p in all_products]
     with open(os.path.join(run_dir, "product_id_crosswalk.json"), "w", encoding="utf-8") as f:
@@ -286,68 +296,44 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
 
 def process_drive_with_unified(drive_path, *, legacy: Optional[Callable] = None, env: Optional[Dict[str, str]] = None,
                                find_pdfs: Optional[Callable] = None, output_root: Optional[str] = None,
-                               listener_module: Any = None, **kwargs):
-    """Drop-in replacement for ``main_step6_complete.process_drive`` (used by usb_agent). Flag off = pure delegation."""
+                               listener_module: Any = None, legacy_module: Any = None, **kwargs):
+    """Drop-in replacement for ``main_step6_complete.process_drive`` (used by usb_agent / run_folder / --pipeline).
+
+    A thin adapter over the ONE shared flow in app.unified_orchestrator.run_unified_flow. Flag off = pure delegation."""
+    from app.unified_orchestrator import run_unified_flow
     if legacy is None:
         from main_step6_complete import process_drive as legacy      # noqa: N813
         if listener_module is None:
             import main_step6_complete as listener_module            # noqa: N813
-    if not flag_enabled(env):
-        print(f"[unified-metadata] DISABLED ({ENV_ENABLED} is not true): running the legacy pipeline only. Nothing is written to "
-              "UNIFIED_PRODUCT_MASTER. Set UNIFIED_METADATA_ENABLED=true in .env to use the unified workflow.")
-        return legacy(drive_path)
-    started = time.time() - 2.0
-    dry = dry_run_enabled(env)
-    _banner(env, dry)
-    collector = DriveResultCollector()
-    recorder = None
-    if dry:
-        from app.unified_dry_run import DryRunRecorder
-        recorder = DryRunRecorder()
-    previous = getattr(listener_module, "DRIVE_UPLOAD_LISTENER", None) if listener_module is not None else None
-    if listener_module is not None:
-        listener_module.DRIVE_UPLOAD_LISTENER = collector.record   # the legacy uploader's own result, per tile, this run
-    result, interrupted = None, None
-    try:
-        if dry and listener_module is not None:
-            from app.unified_dry_run import dry_run_boundaries      # true dry-run: Drive/Sheets/backend/DB writes replaced
-            with dry_run_boundaries(listener_module, recorder):
-                result = legacy(drive_path)                         # the ONE extraction run
-        else:
-            result = legacy(drive_path)                             # the ONE extraction run (live legacy writes)
-    except BaseException as exc:  # noqa: BLE001 -- Ctrl+C / crash: publish what finished, then re-raise unchanged
-        interrupted = exc
-    finally:
-        if listener_module is not None:
-            listener_module.DRIVE_UPLOAD_LISTENER = previous
-    if interrupted is not None:
-        print(f"[unified-metadata] legacy run ended early ({type(interrupted).__name__}); unified stage will still process "
-              "the catalogues that finished")
-    if interrupted is not None and (find_pdfs is None or output_root is None) and "main_step6_complete" not in sys.modules:
-        raise interrupted                    # nothing to publish from: the legacy module never even loaded
-    try:
-        if find_pdfs is None or output_root is None:
-            import main_step6_complete as legacy_mod
-            find_pdfs = find_pdfs or legacy_mod.find_pdfs
-            output_root = output_root or str(legacy_mod.OUTPUT_DIR)
+    can_stage = not ((find_pdfs is None or output_root is None) and legacy_module is None
+                     and "main_step6_complete" not in sys.modules)
+
+    def prepare(result, collector, dry):
+        fp, root, kw = find_pdfs, output_root, dict(kwargs)
+        if fp is None or root is None:
+            if legacy_module is not None:
+                legacy_mod = legacy_module                            # already-running module (python main_step6_complete.py)
+            else:
+                import main_step6_complete as legacy_mod
+            fp = fp or legacy_mod.find_pdfs
+            root = root or str(legacy_mod.OUTPUT_DIR)
             from pathlib import Path
-            kwargs.setdefault("product_id_fn", lambda pdf, idx: legacy_mod.make_product_id(
+            kw.setdefault("product_id_fn", lambda pdf, idx: legacy_mod.make_product_id(
                 legacy_mod.get_brand_from_pdf(Path(pdf)), legacy_mod.get_catalog_from_pdf(Path(pdf)), idx))
-            kwargs.setdefault("brand_fn", lambda pdf: legacy_mod.get_brand_from_pdf(Path(pdf)))
-            kwargs.setdefault("spreadsheet_id", legacy_mod.GOOGLE_SHEET_ID)
+            kw.setdefault("brand_fn", lambda pdf: legacy_mod.get_brand_from_pdf(Path(pdf)))
+            kw.setdefault("spreadsheet_id", legacy_mod.GOOGLE_SHEET_ID)
             if not dry:                                       # live only on an explicit UNIFIED_METADATA_DRY_RUN=false
-                from app.google_services import get_sheets_service       # the existing Google auth path
-                from app.backend_sync import sync_master_product_to_backend
-                kwargs.setdefault("service_factory", get_sheets_service)
-                kwargs.setdefault("backend_sync_fn", sync_master_product_to_backend)
-        report = run_unified_staging(find_pdfs(drive_path), output_root, started, env=env, collector=collector,
-                                     dry_recorder=recorder, **kwargs)
-        _log_report(report, collector, recorder, dry)
-    except Exception as exc:  # noqa: BLE001 -- never break the production run
-        print(f"[unified-metadata] hook failed, legacy result unaffected: {type(exc).__name__}: {exc}")
-    if interrupted is not None:
-        raise interrupted
-    return result
+                if "service_factory" not in kw:
+                    from app.google_services import get_sheets_service   # the existing Google auth path
+                    kw["service_factory"] = get_sheets_service
+                if "backend_sync_fn" not in kw:
+                    from app.backend_sync import sync_master_product_to_backend
+                    kw["backend_sync_fn"] = sync_master_product_to_backend
+        return {"pdfs": fp(drive_path), "output_root": root, **kw}
+
+    return run_unified_flow(lambda: legacy(drive_path), env=env, listener_module=listener_module,
+                            boundary_module=listener_module, boundary_kind="usb", prepare_stage=prepare,
+                            can_stage_after_failure=can_stage)
 
 
 def _banner(env: Optional[Dict[str, str]], dry: bool) -> None:
@@ -363,6 +349,11 @@ def _banner(env: Optional[Dict[str, str]], dry: bool) -> None:
     print(f"[unified-metadata] Target spreadsheet: existing GOOGLE_SHEET_ID {mask_id(e.get('GOOGLE_SHEET_ID', ''))} "
           "(no new spreadsheet is ever created)")
     print(f"[unified-metadata] Target worksheet: {tab}")
+    legacy_sheet = (e.get("GOOGLE_SPREADSHEET_ID") or e.get("SPREADSHEET_ID") or "").strip()
+    if legacy_sheet and e.get("GOOGLE_SHEET_ID", "").strip() and legacy_sheet != e.get("GOOGLE_SHEET_ID", "").strip():
+        print(f"[unified-metadata] WARNING: GOOGLE_SPREADSHEET_ID ({mask_id(legacy_sheet)}) differs from GOOGLE_SHEET_ID. The "
+              "command-line pipeline logs its own image rows to the first; unified catalogue metadata is published ONLY to "
+              "GOOGLE_SHEET_ID. Point both at the same existing spreadsheet unless that is intended.")
     if dry:
         print("[unified-metadata] This run only PREVIEWS. For the real run set UNIFIED_METADATA_DRY_RUN=false in .env "
               "(or pass --live to run_folder.py).")

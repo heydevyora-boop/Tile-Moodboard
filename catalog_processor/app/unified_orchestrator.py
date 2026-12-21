@@ -1,0 +1,198 @@
+"""THE shared orchestration layer: every catalogue extraction command runs through ``run_unified_flow``.
+
+    catalogue discovery -> EXISTING image extraction/validation/cropping -> Drive upload + real URL capture
+      -> Unified Metadata Engine -> image/metadata association -> SKU generation -> row validation
+      -> publish to UNIFIED_PRODUCT_MASTER (existing spreadsheet, one tab)
+
+There is exactly ONE implementation of that flow. The commands differ only in the *legacy extraction* they wrap:
+
+  * USB / pen-drive pipeline  (main_step6_complete.process_drive)  <- usb_agent.py, run_folder.py,
+                                                                     ``main_step6_complete.py --pipeline``, ``python -c`` hook
+  * command-line pipeline     (app.catalog_pipeline.process_catalog) <- app/run_catalog.py, app/run_all_catalogs.py,
+                                                                     app/run_production.py (via run_all_catalogs)
+
+Activation is ONE mechanism for all of them (``UNIFIED_METADATA_ENABLED``, ``UNIFIED_METADATA_DRY_RUN`` -- see
+app.unified_usb_hook.flag_enabled / dry_run_enabled). A fresh installation has the flag OFF (extraction only, no catalogue
+text anywhere); once it is on, every command uses the Unified Metadata Engine and publishes ONLY to UNIFIED_PRODUCT_MASTER.
+No command falls back to guessed legacy product text: the legacy pipelines' own text is blank/stripped at their output
+boundaries (app.unified_text_guard, persist_tile) and the engine is the only source.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import sys
+import time
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from app.unified_drive_handoff import DriveResultCollector, file_id_from_url
+from app.unified_join import ExtractedImage
+
+COMPLETE = "COMPLETE"        # app.catalog_pipeline.STATUS_COMPLETE: approved, uploaded, logged
+
+
+def load_env_once() -> None:
+    """Every command reads the same .env the same way (never overriding variables already set in the process)."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+
+
+def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, str]] = None, listener_module: Any = None,
+                     boundary_module: Any = None, boundary_kind: str = "usb",
+                     prepare_stage: Optional[Callable[[Any, DriveResultCollector, bool], Optional[Dict[str, Any]]]] = None,
+                     can_stage_after_failure: bool = True) -> Any:
+    """Run ONE legacy extraction under the unified workflow and return the legacy result unchanged.
+
+    * flag off  -> ``legacy_call()`` and nothing else (a DISABLED notice says so).
+    * dry-run   -> the legacy call runs with every Drive/Sheets/backend/DB/registry write replaced (``boundary_module``).
+    * after the call (also after Ctrl+C / a crash) ``prepare_stage(result, collector, dry)`` supplies the pdfs, output root and
+      image/Drive providers; the metadata engine, association, SKU, validation and publish stages then run once.
+    """
+    from app import unified_usb_hook as hook            # late: hook delegates here, never the other way at import time
+    if not hook.flag_enabled(env):
+        print(f"[unified-metadata] DISABLED ({hook.ENV_ENABLED} is not true): running the legacy pipeline only. Nothing is "
+              "written to UNIFIED_PRODUCT_MASTER. Set UNIFIED_METADATA_ENABLED=true in .env to use the unified workflow.")
+        return legacy_call()
+    started = time.time() - 2.0
+    dry = hook.dry_run_enabled(env)
+    hook._banner(env, dry)
+    collector = DriveResultCollector()
+    recorder = None
+    if dry:
+        from app.unified_dry_run import DryRunRecorder
+        recorder = DryRunRecorder()
+    previous = getattr(listener_module, "DRIVE_UPLOAD_LISTENER", None) if listener_module is not None else None
+    if listener_module is not None:
+        listener_module.DRIVE_UPLOAD_LISTENER = collector.record   # the legacy uploader's own result, per tile, this run
+    result, interrupted = None, None
+    try:
+        if dry and boundary_module is not None:
+            from app.unified_dry_run import dry_run_boundaries      # true dry-run: external writes replaced
+            with dry_run_boundaries(boundary_module, recorder, boundary_kind):
+                result = legacy_call()                              # the ONE extraction run
+        else:
+            result = legacy_call()                                  # the ONE extraction run (live legacy writes)
+    except BaseException as exc:  # noqa: BLE001 -- Ctrl+C / crash: publish what finished, then re-raise unchanged
+        interrupted = exc
+    finally:
+        if listener_module is not None:
+            listener_module.DRIVE_UPLOAD_LISTENER = previous
+    if interrupted is not None:
+        print(f"[unified-metadata] legacy run ended early ({type(interrupted).__name__}); unified stage will still process "
+              "the catalogues that finished")
+        if not can_stage_after_failure:
+            raise interrupted                # nothing to publish from: the legacy module never even loaded
+    try:
+        stage = prepare_stage(result, collector, dry) if prepare_stage is not None else None
+        if stage is None:
+            print("[unified-metadata] no extraction result to publish from; unified stage skipped")
+        else:
+            stage = dict(stage)
+            pdfs, output_root = stage.pop("pdfs"), stage.pop("output_root")
+            report = hook.run_unified_staging(pdfs, output_root, started, env=env, collector=collector,
+                                              dry_recorder=recorder, **stage)
+            hook._log_report(report, collector, recorder, dry)
+    except Exception as exc:  # noqa: BLE001 -- never break the production run
+        print(f"[unified-metadata] hook failed, legacy result unaffected: {type(exc).__name__}: {exc}")
+    if interrupted is not None:
+        raise interrupted
+    return result
+
+
+# --------------------------------------------------------------------------- command-line pipeline adapter
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _size(path: str) -> Tuple[int, int]:
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return int(im.width), int(im.height)
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
+def cli_results_to_stage(results: Any, pdf_path: str, collector: DriveResultCollector, dry: bool) -> Dict[str, Any]:
+    """Turn ``app.catalog_pipeline.process_catalog`` results into what the shared staging needs.
+
+    Only COMPLETE records (approved + uploaded) become unified records. Images are the EXTRACTED source images (the page
+    geometry the metadata engine matches names against); the Drive URL is the pipeline's own upload result, attached ONLY
+    when exactly one final tile came from a source image (several tiles from one embedded image cannot be told apart by
+    page geometry: no URL is guessed, the record stays needs_review).
+    """
+    recs = [r for r in (results or []) if isinstance(r, dict) and r.get("status") == COMPLETE and r.get("source_image")]
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for r in recs:
+        groups.setdefault(str(r["source_image"]), []).append(r)
+    images: List[ExtractedImage] = []
+    pid_by_page_idx: Dict[Tuple[int, int], str] = {}
+    multi = 0
+    images_dir = ""
+    for src, rs in groups.items():
+        if not os.path.isfile(src):
+            continue
+        r0 = rs[0]
+        try:
+            page, idx = int(r0.get("page")), int(r0.get("image_index"))
+        except (TypeError, ValueError):
+            continue
+        w, h = _size(src)
+        images.append(ExtractedImage(original_page=page, image_index=idx, file=os.path.basename(src), sha256=_sha256(src),
+                                     width=w, height=h, xref=None, bboxes=[]))
+        images_dir = images_dir or os.path.dirname(src)
+        if len(rs) > 1:
+            multi += 1
+            continue
+        pid = str(r0.get("product_id") or "")
+        if pid:
+            pid_by_page_idx[(page, idx)] = pid
+        url = str(r0.get("drive_url") or "")
+        if url and not dry:        # the pipeline's own upload result (dry-run uploads nothing: URLs stay unavailable)
+            collector.record(pid, {"path": src, "filename": os.path.basename(src), "page": page, "image_index": idx,
+                                   "image_type": r0.get("image_type", "")}, {"id": file_id_from_url(url), "webViewLink": url})
+    images.sort(key=lambda i: (i.original_page, i.image_index))
+    if multi:
+        print(f"[unified-metadata] {multi} source image(s) produced several tiles: no Drive link is attached to those "
+              "records (needs_review)")
+    brand = ""
+    try:
+        from app.catalog_pipeline import get_source_hierarchy
+        from pathlib import Path
+        brand = str(get_source_hierarchy(Path(pdf_path)).get("brand_name") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"image_provider": lambda pdf: (images, images_dir),
+            "product_id_for": lambda pdf, p: pid_by_page_idx.get((int(p.original_page), int(p.image_index))),
+            "brand_fn": (lambda pdf: brand) if brand else None}
+
+
+def process_catalog_with_unified(pdf_path, output_root="output", *, legacy: Optional[Callable] = None,
+                                 env: Optional[Dict[str, str]] = None, boundary_module: Any = None, **kwargs) -> Any:
+    """Drop-in replacement for ``app.catalog_pipeline.process_catalog`` (same arguments, same return value)."""
+    load_env_once()
+    if legacy is None:
+        import app.catalog_pipeline as cp
+        legacy = cp.process_catalog
+        boundary_module = boundary_module or cp
+    pdf = str(pdf_path)
+
+    def prepare(result: Any, collector: DriveResultCollector, dry: bool) -> Optional[Dict[str, Any]]:
+        if result is None:
+            return None
+        extra = cli_results_to_stage(result, pdf, collector, dry)
+        extra = {k: v for k, v in extra.items() if v is not None}
+        if not dry and "service_factory" not in kwargs:
+            from app.google_services import get_sheets_service          # the existing Google authentication path
+            kwargs["service_factory"] = get_sheets_service
+        return {"pdfs": [pdf], "output_root": str(output_root), **extra, **kwargs}
+
+    return run_unified_flow(lambda: legacy(pdf_path=pdf_path, output_root=output_root), env=env,
+                            boundary_module=boundary_module, boundary_kind="cli", prepare_stage=prepare)
