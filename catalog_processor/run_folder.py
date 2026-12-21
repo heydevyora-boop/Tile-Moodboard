@@ -6,6 +6,8 @@
                                                   writes local preview files (UNIFIED_PRODUCT_MASTER_PREVIEW.xlsx ...)
     python run_folder.py --setup-sheet        -> only creates/prepares the UNIFIED_PRODUCT_MASTER tab + its 34-column header
                                                   in the existing spreadsheet (no extraction, no data rows)
+    python run_folder.py --check "D:\\Seron"  -> READ-ONLY diagnosis (seconds): switches, sheet tab state, profile + number of product
+                                                  names the engine finds per PDF. Run it first when the tab stays empty.
     python run_folder.py --reset-sheet        -> ONLY when that tab still holds an OLDER layout: saves a local CSV backup, clears
                                                   that one tab and writes the 34-column header (asks YES first; --yes skips)
     python run_folder.py --live "D:\\Seron"      -> real run: Drive upload + rows into UNIFIED_PRODUCT_MASTER (existing
@@ -75,6 +77,100 @@ def setup_sheet() -> None:
     print(f"UNIFIED_PRODUCT_MASTER setup: {res}")
 
 
+def check_folder(folder: str, environ=None, service_factory=None, name_runner=None, say=print) -> dict:
+    """--check: a READ-ONLY dry diagnosis (no Drive, no Gemini, no sheet write, a few seconds per catalogue) of what
+    `--live` would do with this folder: the effective switches, the sheet tab, and for every PDF its profile, page scope and
+    how many product names the metadata engine really finds. Answers "why is my tab empty?" before a 30-minute run."""
+    import tempfile
+    environ = dict(os.environ if environ is None else environ)
+    env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    try:
+        from dotenv import dotenv_values
+        in_file = {k: v for k, v in dotenv_values(env_file).items() if v is not None} if os.path.isfile(env_file) else {}
+    except ImportError:
+        in_file = {}
+    from app.unified_live_defaults import LIVE_DEFAULTS, apply_live_defaults
+    effective = {**in_file, **environ}
+    added = apply_live_defaults(effective, env_file)
+
+    say("== 1. What `--live` will use ==")
+    for key, _d in LIVE_DEFAULTS:
+        src = "default (not set)" if key in added else (".env" if key in in_file and key not in environ else "environment")
+        val = "true" if key == "UNIFIED_METADATA_ENABLED" else ("false" if key == "UNIFIED_METADATA_DRY_RUN" else effective.get(key))
+        say(f"   {key} = {val}   [{'forced by --live' if key != 'UNIFIED_METADATA_ALLOW_FULL' else src}]")
+    allow_full = str(effective.get("UNIFIED_METADATA_ALLOW_FULL", "")).strip().lower() in ("1", "true", "yes", "on")
+    result = {"allow_full": allow_full, "pdfs": [], "sheet": None}
+    from app.unified_product_master import UPM_COLUMNS, resolve_worksheet_name
+    from app.unified_sheets_writer import SpreadsheetConfigError, check_worksheet, mask_id, resolve_spreadsheet_id
+    say("== 2. Google Sheet ==")
+    try:
+        sid = resolve_spreadsheet_id(effective, None)
+        tab = resolve_worksheet_name(effective)
+        say(f"   spreadsheet {mask_id(sid)} / tab {tab}")
+        factory = service_factory
+        if factory is None:
+            from app.google_services import get_sheets_service
+            factory = get_sheets_service
+        chk = check_worksheet(factory(), sid, tab)
+        state = chk["state"]
+        result["sheet"] = state
+        say({"ok": f"   OK: the tab already has the {len(UPM_COLUMNS)}-column header",
+             "empty": f"   OK: the tab is empty; the header ({len(UPM_COLUMNS)} columns) is written at the start of the run",
+             "missing": "   OK: the tab does not exist yet; it is created at the start of the run",
+             "incompatible": "   PROBLEM: the tab holds an OLDER layout -> run:  python run_folder.py --reset-sheet"}[state])
+    except SpreadsheetConfigError as exc:
+        say(f"   PROBLEM: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        say(f"   could not read the sheet ({type(exc).__name__}: {exc}); Google access is checked again at run time")
+    say("== 3. Catalogues in the folder ==")
+    from app.unified_usb_hook import select_profile
+    pdfs = sorted(os.path.join(r, f) for r, _d, fs in os.walk(folder) for f in fs if f.lower().endswith(".pdf"))
+    if not pdfs:
+        say("   PROBLEM: no PDF found in this folder")
+    for pdf in pdfs:
+        name = os.path.basename(pdf)
+        item = {"pdf": name, "profile": None, "pages": None, "names": None}
+        result["pdfs"].append(item)
+        prof = select_profile(name)
+        try:
+            import pymupdf
+            with pymupdf.open(pdf) as doc:
+                item["pages"] = len(doc)
+        except Exception:  # noqa: BLE001
+            pass
+        if prof is None:
+            say(f"   {name}: NO catalogue profile -> images go to Drive, but NO text is written to the sheet (never invented)")
+            continue
+        item["profile"] = prof.get("catalog_id")
+        cap = prof.get("max_pages_without_approval")
+        if cap and item["pages"] and item["pages"] > cap and not allow_full:
+            say(f"   {name}: profile {prof.get('catalog_id')}, {item['pages']} pages but the cap is {cap} and UNIFIED_METADATA_ALLOW_FULL "
+                "is not true -> NO names would be read. Set UNIFIED_METADATA_ALLOW_FULL=true in .env")
+            continue
+        runner = name_runner
+        if runner is None:
+            from app.product_name_backfill import run_catalog as runner
+        try:
+            res = runner(pdf, prof, tempfile.mkdtemp(), pages=None, use_gemini=False, allow_full=True)
+            g = lambda r, k: r.get(k) if isinstance(r, dict) else getattr(r, k, None)       # NameRecord object or dict
+            named = [r for r in res.get("records", []) if g(r, "record_type") in (None, "tile") and g(r, "product_name")]
+            pages = sorted({int(g(r, "page")) for r in named})
+            item["names"] = len(named)
+            first = ", ".join(sorted({str(g(r, "product_name")) for r in named})[:4])
+            say(f"   {name}: profile {prof.get('catalog_id')}, {item['pages']} pages -> {len(named)} tile(s) with a printed Product Name "
+                f"on pages {pages[0] if pages else '-'}..{pages[-1] if pages else '-'} (e.g. {first or 'none'})")
+            if not named:
+                say("      PROBLEM: the engine found no product name in this PDF")
+        except Exception as exc:  # noqa: BLE001
+            say(f"   {name}: name check failed ({type(exc).__name__}: {exc})")
+    say("== Verdict ==")
+    ok = bool(pdfs) and result["sheet"] != "incompatible" and any(i["names"] for i in result["pdfs"])
+    say("   READY: `python run_folder.py --live \"<folder>\"` will write rows (first rows appear at the first page that has names)."
+        if ok else "   NOT READY: fix the PROBLEM line(s) above first.")
+    result["ready"] = ok
+    return result
+
+
 def reset_sheet(assume_yes: bool = False, ask=input) -> None:
     """--reset-sheet: clears ONLY the UNIFIED_PRODUCT_MASTER tab (after saving a local CSV backup) and writes the current
     34-column header. Needed once when the tab still holds an older layout. Asks for YES first."""
@@ -105,6 +201,15 @@ def main(argv=None) -> None:
     from app.console_utf8 import ensure_utf8_console
     ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
     args = sys.argv if argv is None else argv
+    if "--check" in args:
+        rest = [a for a in args if a != "--check"]
+        try:
+            from dotenv import load_dotenv
+            load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+        except ImportError:
+            pass
+        check_folder(resolve_folder(rest))
+        return
     if "--reset-sheet" in args:
         reset_sheet(assume_yes="--yes" in args)
         return
