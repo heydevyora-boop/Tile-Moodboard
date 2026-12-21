@@ -18,6 +18,7 @@ from tests.unified.test_usb_hook import CASE, Env
 
 HEADER = legacy_master_header()
 LIVE = dict(CASE, UNIFIED_METADATA_DRY_RUN="false")
+LIVE_ENRICH = dict(LIVE, UNIFIED_MASTER_ENRICH="true")      # legacy-MASTER text enrichment is opt-in (default off)
 SHEET = "TEST-SHEET-ID"
 
 
@@ -102,7 +103,7 @@ class LiveFlow(NoNet):
         svc = new_service()
         e = LiveEnv(self, svc)
         be = Backend()
-        result = e.go(backend=be)
+        result = e.go(env=LIVE_ENRICH, backend=be)
         self.assertEqual(result, {"legacy": "result"})
         self.assertEqual(len(e.legacy_calls), 1)                                   # extraction ran exactly once
         # --- UNIFIED_PRODUCT_MASTER: created, header exact, one row per image
@@ -147,10 +148,10 @@ class LiveFlow(NoNet):
     def test_rerun_creates_no_duplicates_and_changes_nothing(self):
         svc = new_service()
         e = LiveEnv(self, svc)
-        e.go(backend=Backend())
+        e.go(env=LIVE_ENRICH, backend=Backend())
         snap = {k: [list(r) for r in v] for k, v in svc.tabs.items()}
         # second run of the same catalogue: legacy re-uploads (replace-by-name) -> same file ids, same data
-        e.go(backend=Backend())
+        e.go(env=LIVE_ENRICH, backend=Backend())
         for tab in snap:
             self.assertEqual(len(svc.tabs[tab]), len(snap[tab]), tab)
             if tab != M.UPM_TAB_NAME:

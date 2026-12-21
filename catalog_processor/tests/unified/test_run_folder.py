@@ -20,6 +20,22 @@ class RunFolder(unittest.TestCase):
             parts = ["x"] + d.split(" ")
             self.assertEqual(R.resolve_folder(parts), d)
 
+    def test_mode_flags_are_split_from_the_path_and_set_the_environment(self):
+        rest, mode = R.split_flags(["x", "--dry-run", "D:\\Seron"])
+        self.assertEqual((rest, mode), (["x", "D:\\Seron"], "dry-run"))
+        self.assertEqual(R.split_flags(["x", "p"]), (["x", "p"], None))
+        with self.assertRaises(SystemExit):
+            R.split_flags(["x", "--dry-run", "--live", "p"])
+        env = {}
+        R.apply_mode("live", env)
+        self.assertEqual(env, {"UNIFIED_METADATA_ENABLED": "true", "UNIFIED_METADATA_DRY_RUN": "false"})
+        env = {}
+        R.apply_mode("dry-run", env)
+        self.assertEqual(env["UNIFIED_METADATA_DRY_RUN"], "true")
+        env = {"A": "1"}
+        R.apply_mode(None, env)
+        self.assertEqual(env, {"A": "1"})                       # no flag: .env decides, nothing is touched
+
 
 if __name__ == "__main__":
     unittest.main()

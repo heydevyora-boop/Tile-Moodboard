@@ -54,6 +54,19 @@ HUNK_SYNC_OLD = '''            product_name=image.get("product_name", ""),
             image_type=image.get("image_type", ""),'''
 
 
+# fourth documented hunk (reproducible Windows defect: "NAME .pdf" -> directory name with a trailing space -> WinError 3)
+HUNK_STRIP_NEW = '''        # .strip(): "NAME .pdf" has a stem with a trailing space, and Windows
+        # cannot create a directory whose name ends in a space (WinError 3).
+        catalog_dir = (
+            OUTPUT_DIR
+            / pdf.stem.strip()
+        )'''
+HUNK_STRIP_OLD = '''        catalog_dir = (
+            OUTPUT_DIR
+            / pdf.stem
+        )'''
+
+
 class StaticPreservation(unittest.TestCase):
     def setUp(self):
         self.base = base_source()
@@ -66,7 +79,7 @@ class StaticPreservation(unittest.TestCase):
         old = {n.name: ast.dump(n) for n in ast.parse(self.base).body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         self.assertEqual(set(cur), set(old), "functions were added or removed")
         changed = sorted(k for k in cur if cur[k] != old[k])
-        self.assertLessEqual(set(changed), {"process_pdf"},
+        self.assertLessEqual(set(changed), {"process_pdf", "process_drive"},
                              f"unexpected changes in {changed}")
         for protected in ("extract_images_from_pdf", "validate_and_correct_tile_image", "make_product_id",
                           "find_pdfs", "get_brand_from_pdf", "get_catalog_from_pdf"):
@@ -75,8 +88,8 @@ class StaticPreservation(unittest.TestCase):
 
     def test_reverting_the_three_documented_hunks_gives_the_base_file_exactly(self):
         reverted = self.cur.replace(HUNK_LISTENER_DEF, "", 1).replace(HUNK_LISTENER_CALL, "", 1)
-        reverted = reverted.replace(HUNK_SYNC_NEW, HUNK_SYNC_OLD, 1)
-        self.assertEqual(reverted, self.base, "main_step6_complete.py differs from the base beyond the 3 documented hunks")
+        reverted = reverted.replace(HUNK_SYNC_NEW, HUNK_SYNC_OLD, 1).replace(HUNK_STRIP_NEW, HUNK_STRIP_OLD, 1)
+        self.assertEqual(reverted, self.base, "main_step6_complete.py differs from the base beyond the 4 documented hunks")
 
     def test_listener_is_defined_once_with_default_none_and_used_once(self):
         self.assertEqual(self.cur.count("DRIVE_UPLOAD_LISTENER = None"), 1)

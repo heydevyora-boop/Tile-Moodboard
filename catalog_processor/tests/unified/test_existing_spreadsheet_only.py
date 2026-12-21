@@ -179,7 +179,7 @@ class NoSpreadsheetCreation(NoNet):
                 continue
             text = path.read_text(encoding="utf-8")
             hits = [m.group(0) for m in pat.finditer(text)]
-            if path.name == "unified_staging_writer.py":                      # local xlsx staging file, not Google
+            if path.name in ("unified_staging_writer.py", "unified_dry_run.py"):    # local xlsx files, not Google
                 hits = [h for h in hits if h != "openpyxl"]
             self.assertEqual(hits, [], f"{path.name}: {hits}")
 

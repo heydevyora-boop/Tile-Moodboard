@@ -5542,9 +5542,11 @@ def process_drive(
 
     for pdf in pdfs:
 
+        # .strip(): "NAME .pdf" has a stem with a trailing space, and Windows
+        # cannot create a directory whose name ends in a space (WinError 3).
         catalog_dir = (
             OUTPUT_DIR
-            / pdf.stem
+            / pdf.stem.strip()
         )
 
         try:
