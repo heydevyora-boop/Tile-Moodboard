@@ -129,8 +129,17 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                 sid = resolve_spreadsheet_id(env if env is not None else os.environ, sk.get("spreadsheet_id"))   # refuses a tab name
                 if factory is not None and sid:
                     res = setup_unified_sheet(factory(), sid, resolve_worksheet_name(env if env is not None else os.environ))
-                    print(f"[unified-metadata] sheet tab {res['tab']}: header {res['header']} ({res.get('columns', '?')} columns)"
+                    print(f"[unified-metadata] sheet tab {res['tab']}: header {res['header']}"
+                          + (f" ({res['columns']} columns)" if res.get("columns") else "")
                           + (f" -- {res['note']}" if res.get("note") else ""))
+                    e_ = env if env is not None else os.environ
+                    if res.get("header") == "incompatible" and str(e_.get("UNIFIED_STOP_ON_OLD_SHEET_LAYOUT", "true")).strip().lower() \
+                            not in ("0", "false", "no", "off"):
+                        # stop BEFORE extraction: otherwise every tile would upload to Drive and then fail to publish (wasted run + Gemini cost)
+                        raise SystemExit(
+                            f"[unified-metadata] STOPPED before extraction: the {res['tab']} tab still has an older layout, so no row "
+                            "could be written. Fix it once with:  python run_folder.py --reset-sheet   (saves a CSV backup first, "
+                            "touches only this tab), then run the same command again.")
             except Exception as exc:  # noqa: BLE001 -- the run goes on; the first publish repeats the same check
                 print(f"[unified-metadata] sheet header setup skipped ({type(exc).__name__}: {exc})")
             print("[unified-metadata] per-tile publishing ON: every tile goes to UNIFIED_PRODUCT_MASTER right after its upload")

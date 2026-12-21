@@ -171,6 +171,16 @@ class PerTile(TwoCatalogueDrive):
         self.assertTrue(self.headers_seen)
         self.assertTrue(all(h == M.UPM_COLUMNS for h in self.headers_seen))
 
+    def test_an_old_layout_tab_stops_the_run_before_any_extraction(self):
+        self.svc.tabs[M.UPM_TAB_NAME] = [list(M.UPM_FULL_COLUMNS), ["v"] * len(M.UPM_FULL_COLUMNS)]
+        before = [list(r) for r in self.svc.tabs[M.UPM_TAB_NAME]]
+        (res, log) = self.go()                                       # quiet() hands back a raised exception instead of raising
+        self.assertIsInstance(res, SystemExit)
+        self.assertIn("--reset-sheet", str(res))
+        self.assertIn("header incompatible", log)
+        self.assertEqual(self.tile_counts, [])                       # no tile was extracted/uploaded
+        self.assertEqual(self.svc.tabs[M.UPM_TAB_NAME], before)      # and the tab was not touched
+
     def test_a_tile_without_a_printed_name_is_held_back_not_written_and_not_retried(self):
         self.names = lambda pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False: {"records": []}
         (_res, log) = self.go()

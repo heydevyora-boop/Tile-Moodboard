@@ -201,7 +201,7 @@ class LiveFlow(NoNet):
         svc = new_service()
         svc.tabs[M.UPM_TAB_NAME] = [["Some", "Other", "Header"], ["x", "y", "z"]]
         e = LiveEnv(self, svc)
-        e.go()
+        e.go(env=dict(LIVE, UNIFIED_STOP_ON_OLD_SHEET_LAYOUT="false"))          # writer-level refusal (the run-level stop is tested elsewhere)
         self.assertEqual(svc.tabs[M.UPM_TAB_NAME], [["Some", "Other", "Header"], ["x", "y", "z"]])
         rep = last_publish(e)["unified_product_master"]
         self.assertFalse(rep["written"])

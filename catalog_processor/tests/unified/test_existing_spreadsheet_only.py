@@ -130,7 +130,7 @@ class SchemaGate(NoNet):
             svc = new_service()
             svc.tabs["UNIFIED_PRODUCT_MASTER"] = [bad]
             e = LiveEnv(self, svc)
-            e.go()
+            e.go(env=dict(LIVE, UNIFIED_STOP_ON_OLD_SHEET_LAYOUT="false"))      # writer-level refusal (the run-level stop is tested elsewhere)
             self.assertEqual(svc.tabs["UNIFIED_PRODUCT_MASTER"], [bad])
             self.assertEqual(add_sheets(svc), [])
             self.assertEqual(last_publish(e)["worksheet_plan"]["schema"], "incompatible")

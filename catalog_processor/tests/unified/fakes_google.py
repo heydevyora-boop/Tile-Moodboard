@@ -136,6 +136,16 @@ class _Values:
             return {}
         return _Exec(run)
 
+    def clear(self, spreadsheetId=None, range=None, body=None, **kw):
+        tab, a1 = _tab_and_range(range)
+        self.svc.ids.add(spreadsheetId)
+        self.svc.calls.append(("values.clear", tab, a1))
+
+        def run():
+            self.svc.tabs[tab] = []
+            return {}
+        return _Exec(run)
+
     def update(self, spreadsheetId=None, range=None, valueInputOption=None, body=None, **kw):
         tab, a1 = _tab_and_range(range)
         self.svc.ids.add(spreadsheetId)
