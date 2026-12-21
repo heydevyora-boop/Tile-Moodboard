@@ -171,6 +171,24 @@ class PerTile(TwoCatalogueDrive):
         self.assertEqual(log.count("2 held back"), 2)            # per catalogue
         self.assertNotIn("Unified rows prepared", log)             # no whole-PDF backfill repeated the same decision
 
+    def test_page_cap_guard_still_applies_per_tile_without_allow_full(self):
+        try:
+            import pymupdf
+        except ImportError:
+            self.skipTest("pymupdf not installed")
+        for p in self.pdfs:                                         # real 9-page PDFs: over the profile cap of 7
+            doc = pymupdf.open()
+            for _ in range(9):
+                doc.new_page()
+            doc.save(p); doc.close()
+        (_res, log) = self.go()
+        self.assertIn("NOTE:", log)
+        self.assertIn("UNIFIED_METADATA_ALLOW_FULL=true", log)
+        self.assertEqual(len(upm(self.svc)), 0)                     # no names were read, so nothing nameless is written
+        self.assertGreaterEqual(log.count("HELD BACK"), 4)
+        (_res, log2) = self.go(env={**LIVE, "UNIFIED_METADATA_ALLOW_FULL": "true"})
+        self.assertNotIn("NOTE:", log2)
+
     def test_dry_run_never_streams_to_the_sheet(self):
         self.go(env={"UNIFIED_METADATA_ENABLED": "true"})
         self.assertEqual(self.svc.tabs.get(M.UPM_TAB_NAME), None)

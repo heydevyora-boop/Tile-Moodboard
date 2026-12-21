@@ -21,6 +21,7 @@ class TileStreamer:
         self.kw = dict(stage_kwargs)
         self.run_dir, self.existing_skus, self.name_runner = run_dir, existing_skus, name_runner
         self.pdf: Optional[str] = None
+        self.blocked = ""
         self.profile: Optional[Dict[str, Any]] = None
         self.pages: Dict[int, List[Dict[str, Any]]] = {}
         self.done: Set[Tuple[int, int]] = set()
@@ -39,12 +40,31 @@ class TileStreamer:
         self.pdf = str(pdf_path)
         self.profile = self.hook.select_profile(os.path.basename(self.pdf))
         self.pages, self.done, self.failed, self.held = {}, set(), 0, 0
+        self.blocked = ""
         if self.profile is None:
             print(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile, per-tile publishing skipped")
+            return
+        # same safety guard as a whole-PDF run: a PDF over the profile's page cap needs UNIFIED_METADATA_ALLOW_FULL=true
+        cap = self.profile.get("max_pages_without_approval")
+        allow_full = str(self.env.get(self.hook.ENV_ALLOW_FULL, "")).strip().lower() in self.hook._TRUE
+        if cap and not allow_full:
+            try:
+                import pymupdf
+                with pymupdf.open(self.pdf) as doc:
+                    total = len(doc)
+                if total > cap:
+                    self.blocked = (f"{os.path.basename(self.pdf)} has {total} pages but the approved scope is {cap}; "
+                                    f"set UNIFIED_METADATA_ALLOW_FULL=true in .env to read names from every page")
+                    print(f"[unified-metadata] NOTE: {self.blocked}")
+            except Exception:  # noqa: BLE001 -- unknown page count: do not block
+                pass
 
     def _names_for_page(self, page: int) -> List[Dict[str, Any]]:
         if page in self.pages:
             return self.pages[page]
+        if self.blocked:
+            self.pages[page] = []
+            return []
         allow_full = str(self.env.get(self.hook.ENV_ALLOW_FULL, "")).strip().lower() in self.hook._TRUE
         recs: List[Dict[str, Any]] = []
         try:
