@@ -27,13 +27,18 @@ ENV_ENABLED = "UNIFIED_METADATA_ENABLED"
 ENV_ROOT = "UNIFIED_ENGINE_ROOT"
 
 
-def placeholder_name(brand: str, page: int, index: int) -> str:
-    return f"{brand} -- Page {page} Tile {index}"
+def placeholder_name(brand: str, page: int, index: int, catalog_id: Optional[str] = None) -> str:
+    """Positional identifier for the required Tile.name column. The catalogue id keeps it unique ACROSS catalogues:
+    the Node service de-duplicates by brand + name + size, so without it Page 3 Tile 1 of catalogue B would be
+    skipped as a duplicate of Page 3 Tile 1 of catalogue A."""
+    base = f"{brand} -- Page {page} Tile {index}"
+    return f"{base} [{catalog_id}]" if catalog_id else base
 
 
-def blank_text(tile: Dict[str, Any], brand: str, index: int, status: str, reason: str = "") -> Dict[str, Any]:
+def blank_text(tile: Dict[str, Any], brand: str, index: int, status: str, reason: str = "",
+               catalog_id: Optional[str] = None) -> Dict[str, Any]:
     """Remove every catalogue text value from a tile (in place) and record why."""
-    tile["name"] = placeholder_name(brand, tile.get("sourcePage") or 0, index)
+    tile["name"] = placeholder_name(brand, tile.get("sourcePage") or 0, index, catalog_id)
     tile["size"] = None
     tile["finish"] = None
     tile["colorTone"] = None
@@ -104,13 +109,14 @@ class _Engine:
 
 
 def enrich_tiles(tiles: List[Dict[str, Any]], pdf_path: str, brand: str, output_dir: str, *,
-                 env: Optional[Dict[str, str]] = None, engine_factory: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
+                 env: Optional[Dict[str, str]] = None, engine_factory: Optional[Callable[[str], Any]] = None,
+                 catalog_id: Optional[str] = None) -> Dict[str, Any]:
     """Set the catalogue text of every tile from the engine, or blank it. Never raises; returns a report."""
     report = {"status": "unavailable", "profile": None, "tiles": len(tiles), "verified": 0, "needs_review": 0, "reason": ""}
 
     def blank_all(status: str, reason: str) -> Dict[str, Any]:
         for i, t in enumerate(tiles, start=1):
-            blank_text(t, brand, i, status, reason)
+            blank_text(t, brand, i, status, reason, catalog_id)
         report.update(status=status, reason=reason, needs_review=0, verified=0)
         return report
 
@@ -149,7 +155,7 @@ def enrich_tiles(tiles: List[Dict[str, Any]], pdf_path: str, brand: str, output_
     except Exception as exc:                                              # noqa: BLE001 -- fail closed, never guess
         return blank_all("unavailable", f"engine failed: {type(exc).__name__}: {exc}")
     for i, (tile, prod) in enumerate(zip(tiles, products), start=1):
-        blank_text(tile, brand, i, "needs_review", "")      # start blank, then take ENGINE values only if verified
+        blank_text(tile, brand, i, "needs_review", "", catalog_id)      # start blank, then take ENGINE values only if verified
         apply_engine_product(tile, prod)
         report["verified" if tile["metadataStatus"] in ("verified", "structural") else "needs_review"] += 1
     report["status"] = "metadata_extracted"

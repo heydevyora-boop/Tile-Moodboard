@@ -297,6 +297,12 @@ model Tile {
   // against the original page instead of guessed at.
   sourcePage     Int?
   imageBbox      Json?
+  /// Catalogue metadata written by the Unified Metadata Engine (backend/python/unified_text.py). All nullable and
+  /// additive: existing rows keep NULL. `sku` is the generated SKU and is NEVER a Product ID (productCode stays the
+  /// Product ID); `metadataStatus` is verified | structural | needs_review | unsupported | unavailable.
+  sku            String?
+  metadataStatus String?
+  metadataReason String?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   colours        ProductColour[]

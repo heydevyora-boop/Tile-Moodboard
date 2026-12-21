@@ -281,3 +281,20 @@ def test_real_engine_on_a_supported_file_name_never_leaks_pdf_guesses(tmp_path, 
         assert guess not in " ".join(str(v) for v in tile.values() if v)
     assert tile["metadataStatus"] in ("needs_review", "unavailable", "verified")
     assert tile["productCode"] is None
+
+
+def test_placeholder_name_is_unique_per_catalogue(tmp_path, monkeypatch):
+    """Node de-duplicates by brand + name + size; two catalogues of one brand must not share placeholder names."""
+    a = U.blank_text({"sourcePage": 3}, "Seron", 1, "unsupported", "", "cat-A")["name"]
+    b = U.blank_text({"sourcePage": 3}, "Seron", 1, "unsupported", "", "cat-B")["name"]
+    again = U.blank_text({"sourcePage": 3}, "Seron", 1, "unsupported", "", "cat-A")["name"]
+    assert a != b and a == again and "cat-A" in a
+
+
+def test_extract_passes_the_catalog_id_into_the_placeholder(tmp_path, monkeypatch):
+    pdf = str(tmp_path / "Upload.pdf")
+    make_pdf(pdf)
+    monkeypatch.setattr(extract, "SemanticTileValidator", FakeValidator)
+    monkeypatch.delenv("UNIFIED_METADATA_ENABLED", raising=False)
+    tile = extract.extract(pdf, "Seron", str(tmp_path / "out"), NoUpload(), catalog_id="cat123")["tiles"][0]
+    assert tile["name"] == "Seron -- Page 1 Tile 1 [cat123]"

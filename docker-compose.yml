@@ -46,6 +46,10 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      # The Unified Metadata Engine (catalogue product text) lives in catalog_processor; the backend image copies
+      # only its engine modules from this named context (see backend/Dockerfile).
+      additional_contexts:
+        engine: ./catalog_processor
     restart: unless-stopped
     depends_on:
       postgres:

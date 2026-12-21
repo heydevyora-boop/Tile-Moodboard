@@ -1059,7 +1059,7 @@ def find_repeating_template_rects(doc):
     }
 
 
-def extract(pdf_path, brand, output_dir, uploader):
+def extract(pdf_path, brand, output_dir, uploader, catalog_id=None):
     doc = fitz.open(pdf_path)
     total_pages = doc.page_count
     log_progress(f"Opened PDF -- {total_pages} page(s)")
@@ -1311,7 +1311,7 @@ def extract(pdf_path, brand, output_dir, uploader):
                     'imageLocalPath': local_path,
                 }
                 # catalogue text starts blank; unified_text.enrich_tiles() fills it from the engine after the loop
-                unified_text.blank_text(tile, brand, len(tiles) + 1, 'unavailable', 'engine not run yet')
+                unified_text.blank_text(tile, brand, len(tiles) + 1, 'unavailable', 'engine not run yet', catalog_id)
                 tiles.append(tile)
 
                 # Upload THIS image to Drive now and wait for it to finish
@@ -1344,7 +1344,7 @@ def extract(pdf_path, brand, output_dir, uploader):
     if pages_with_no_images:
         warnings.append(f"{pages_with_no_images} page(s) had no images and were skipped")
 
-    metadata_report = unified_text.enrich_tiles(tiles, pdf_path, brand, output_dir)
+    metadata_report = unified_text.enrich_tiles(tiles, pdf_path, brand, output_dir, catalog_id=catalog_id)
     log_progress(
         f"Catalogue text: {metadata_report['status']} (profile={metadata_report['profile']}, "
         f"verified={metadata_report['verified']}, needs_review={metadata_report['needs_review']})"
@@ -1453,7 +1453,7 @@ def main():
         else:
             log_progress("No Google credentials configured -- saving images locally only")
 
-        extraction = extract(args.pdf, args.brand, args.output_dir, uploader)
+        extraction = extract(args.pdf, args.brand, args.output_dir, uploader, catalog_id=args.catalog_id)
 
         result = {
             'success': True,

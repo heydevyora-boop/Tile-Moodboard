@@ -21,7 +21,7 @@ import {
   UpdateExtractedTileInput,
 } from '@validators/catalogExtractor.validators';
 
-interface ExtractedTile {
+export interface ExtractedTile {
   name: string;
   size: string | null;
   finish: string | null;
@@ -29,11 +29,31 @@ interface ExtractedTile {
   colorTone: string | null;
   bestRoom: string | null;
   productCode: string | null;
+  // Unified Metadata Engine fields (backend/python/unified_text.py). Optional: an older extract.py omits them.
+  collection?: string | null;
+  thickness?: string | null;
+  sku?: string | null;
+  metadataStatus?: string | null;
+  metadataReason?: string | null;
   sourcePage: number;
   imageBbox: [number, number, number, number] | null;
   imageStorage: 'local' | 'drive';
   imageUrl: string | null;
   imageLocalPath: string | null;
+}
+
+/**
+ * The catalogue metadata the Unified Metadata Engine produced for a tile -- and nothing else. Blank / missing values
+ * stay undefined (never written as guesses). `sku` is a separate column and is never copied into productCode.
+ */
+export function unifiedMetadataFields(t: ExtractedTile) {
+  return {
+    collection: t.collection ?? undefined,
+    thickness: t.thickness ?? undefined,
+    sku: t.sku ?? undefined,
+    metadataStatus: t.metadataStatus ?? undefined,
+    metadataReason: t.metadataReason || undefined,
+  };
 }
 
 interface ExtractionResult {
@@ -398,6 +418,7 @@ async function runExtractionInner(catalogId: string, catalog: Awaited<ReturnType
         colorTone: t.colorTone ?? undefined,
         bestRoom: t.bestRoom ?? undefined,
         productCode: t.productCode ?? undefined,
+        ...unifiedMetadataFields(t),
         imageUrl: resolveExtractedImage(t),
         sourcePage: t.sourcePage ?? undefined,
         imageBbox: t.imageBbox ?? undefined,
@@ -416,6 +437,7 @@ async function runExtractionInner(catalogId: string, catalog: Awaited<ReturnType
         colorTone: t.colorTone ?? undefined,
         bestRoom: t.bestRoom ?? undefined,
         productCode: t.productCode ?? undefined,
+        ...unifiedMetadataFields(t),
         imageUrl: resolveExtractedImage(t),
         sourcePage: t.sourcePage ?? undefined,
         imageBbox: t.imageBbox ?? undefined,
