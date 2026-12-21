@@ -34,7 +34,7 @@ PROTECTED_TABS = frozenset({"BRANDS", "CATALOGS", "MASTER", "SANITARY", "FAUCETS
 
 #: UPM-v2. The first 15 columns are the owner's required product fields in the owner's order. There is NO separate
 #: Unified ID and NO Image Index column: Product ID is the one unique product identifier (the row key).
-UPM_COLUMNS: List[str] = [
+UPM_FULL_COLUMNS: List[str] = [
     "Product ID", "Brand", "Product Name", "Catalogue", "Collection", "Sub-Collection", "Series", "Size", "Thickness",
     "Finish", "Colour / Variant", "Catalogue Page", "Product Code / SKU", "Drive Link", "Original Printed Text",
     # supporting / audit columns
@@ -46,11 +46,28 @@ UPM_COLUMNS: List[str] = [
     "Colour", "Texture", "Surface Type", "Pattern / Design", "Other Printed Attributes",
     "Metadata Status", "Field Status", "Metadata Source", "Source Reference", "Extraction Timestamp", "Schema Version",
 ]
+FULL_IDX: Dict[str, int] = {c: i for i, c in enumerate(UPM_FULL_COLUMNS)}
+assert len(UPM_FULL_COLUMNS) == len(set(UPM_FULL_COLUMNS)) == 55
+
+#: Computed internally (validation, review) but NEVER written to the Google Sheet: the owner removed these columns.
+SHEET_EXCLUDED = frozenset({
+    "Missing Fields", "Duplicate Of", "Notes", "SKU Status", "SKU Issues", "Image Format", "Image Width", "Image Height",
+    "Bbox Recovered", "Needs Review", "Review Reason", "Texture", "Surface Type", "Pattern / Design",
+    "Other Printed Attributes", "Metadata Status", "Field Status", "Metadata Source", "Source Reference",
+    "Extraction Timestamp", "Schema Version",
+})
+#: What the sheet shows: header, row order and every sheet-side index.
+UPM_COLUMNS: List[str] = [c for c in UPM_FULL_COLUMNS if c not in SHEET_EXCLUDED]
 IDX: Dict[str, int] = {c: i for i, c in enumerate(UPM_COLUMNS)}
-assert len(UPM_COLUMNS) == len(set(UPM_COLUMNS)) == 55
+assert len(UPM_COLUMNS) == len(set(UPM_COLUMNS))
+
+
+def project_row(full_row: Sequence[Any]) -> List[Any]:
+    """Internal full row -> the row that is written to the sheet (owner-removed columns dropped, order kept)."""
+    return [full_row[FULL_IDX[c]] for c in UPM_COLUMNS]
 
 #: Excluded when deciding whether an existing row differs (a re-run must not rewrite unchanged rows).
-VOLATILE_COLUMNS = ("Extraction Timestamp",)
+VOLATILE_COLUMNS = ()        # the sheet carries no timestamp column any more
 
 #: The only metadata methods the engine produces (app.product_name_schema). Anything else is not engine output.
 ENGINE_METHODS = {"Text", "OCR", "Gemini", "None", "", None}
@@ -202,14 +219,14 @@ def build_row(product: Any, *, product_id: Optional[str] = None, drive: Optional
         "Source Reference": f"{p.pdf_name} | p{p.original_page} | {p.association_basis}",
         "Extraction Timestamp": extracted_at or now_utc(), "Schema Version": UPM_SCHEMA_VERSION,
     }
-    return [row[c] for c in UPM_COLUMNS]
+    return [row[c] for c in UPM_FULL_COLUMNS]       # the FULL internal row; project_row() drops what the sheet omits
 
 
 def validate_row(row: Sequence[Any]) -> List[str]:
     """Problems ([] = valid). Nothing here repairs a row: a problem means the row is not written."""
-    if len(row) != len(UPM_COLUMNS):
-        return [f"row has {len(row)} cells, schema has {len(UPM_COLUMNS)}"]
-    t = lambda c: ("" if row[IDX[c]] is None else str(row[IDX[c]]).strip())
+    if len(row) != len(UPM_FULL_COLUMNS):
+        return [f"row has {len(row)} cells, schema has {len(UPM_FULL_COLUMNS)}"]
+    t = lambda c: ("" if row[FULL_IDX[c]] is None else str(row[FULL_IDX[c]]).strip())
     p: List[str] = []
     for c in ("Product ID", "Product Name", "Catalogue", "PDF Name", "Image File", "Verification Status", "SKU Status",
               "Metadata Status", "Schema Version"):
@@ -220,7 +237,7 @@ def validate_row(row: Sequence[Any]) -> List[str]:
     if t("Schema Version") and t("Schema Version") != UPM_SCHEMA_VERSION:
         p.append(f"unexpected Schema Version {t('Schema Version')!r}")
     for c, lo in (("Catalogue Page", 1),):
-        v = row[IDX[c]]
+        v = row[FULL_IDX[c]]
         if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().lstrip("-").isdigit())):
             p.append(f"'{c}' is not an integer")
         elif int(v) < lo:
@@ -254,6 +271,6 @@ def validate_row(row: Sequence[Any]) -> List[str]:
 
 
 def comparable(row: Sequence[Any]) -> List[str]:
-    """Row as strings, volatile columns blanked: the basis for 'is this row unchanged?'."""
+    """Sheet row as strings, volatile columns blanked: the basis for 'is this row unchanged?'."""
     vol = {IDX[c] for c in VOLATILE_COLUMNS}
     return ["" if (v is None or i in vol) else str(v) for i, v in enumerate(row)]

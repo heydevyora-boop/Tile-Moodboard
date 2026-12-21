@@ -292,7 +292,9 @@ class EveryCatalogueCommand(NoNet):
                 rows = upm(c.svc)
                 self.assertEqual(len(rows), 3, r.name)
                 self.assertEqual(c.svc.tabs[M.UPM_TAB_NAME][0], M.UPM_COLUMNS)           # exact 55-column header
-                self.assertEqual(len(M.UPM_COLUMNS), 55)
+                self.assertEqual(len(M.UPM_COLUMNS), 34)
+                for gone in ("Needs Review", "SKU Status", "Metadata Status", "Schema Version", "Missing Fields"):
+                    self.assertNotIn(gone, c.svc.tabs[M.UPM_TAB_NAME][0])
                 _run, rep = publish_report(c.out)
                 self.assertEqual(rep["worksheet"], M.UPM_TAB_NAME)
                 self.assertEqual(rep["publish_status"], "SUCCESS", r.name)
@@ -309,7 +311,7 @@ class EveryCatalogueCommand(NoNet):
                     self.assertEqual(row["Product Name"], "ORACLE")
                     self.assertEqual(row["Brand"], "Seron")
                     self.assertEqual(row["Collection"], "Universal Collection")
-                    self.assertEqual(row["Metadata Source"], "unified_metadata_engine/Text")
+                    self.assertEqual(row["Method"], "Text")                              # the engine produced it
                     for guess in GUESS:                                                  # legacy guesses never appear
                         self.assertNotIn(guess, " | ".join(str(v) for v in row.values()), r.name)
                     self.assertRegex(row["Product Code / SKU"], SKU_RE, r.name)

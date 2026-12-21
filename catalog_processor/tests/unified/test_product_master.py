@@ -13,7 +13,7 @@ DRIVE = DriveResult(status=LINKED_FROM_COLLECTOR, url=URL, file_id="1AbCdEfGhIjK
 def row_of(p, **kw):
     r = M.build_row(p, product_id=kw.pop("product_id", "SERON-CARV-0001"), drive=kw.pop("drive", DRIVE),
                     extracted_at="2026-12-21T00:00:00Z")
-    return r, {c: r[M.IDX[c]] for c in M.UPM_COLUMNS}
+    return r, {c: r[M.FULL_IDX[c]] for c in M.UPM_FULL_COLUMNS}      # the FULL internal row (validation view)
 
 
 class Schema(unittest.TestCase):
@@ -24,8 +24,21 @@ class Schema(unittest.TestCase):
             "Original Printed Text"])
         self.assertNotIn("Unified ID", M.UPM_COLUMNS)        # Product ID is the only unique identifier
         self.assertNotIn("Image Index", M.UPM_COLUMNS)
-        self.assertEqual(len(M.UPM_COLUMNS), 55)
-        self.assertEqual(len(set(M.UPM_COLUMNS)), 55)
+        self.assertEqual(len(M.UPM_FULL_COLUMNS), 55)        # internal validation row
+        self.assertEqual(len(M.UPM_COLUMNS), 34)             # what the sheet shows
+        self.assertEqual(len(set(M.UPM_COLUMNS)), 34)
+
+    def test_owner_removed_columns_never_reach_the_sheet(self):
+        gone = ["Missing Fields", "Duplicate Of", "Notes", "SKU Status", "SKU Issues", "Image Format", "Image Width",
+                "Image Height", "Bbox Recovered", "Needs Review", "Review Reason", "Texture", "Surface Type",
+                "Pattern / Design", "Other Printed Attributes", "Metadata Status", "Field Status", "Metadata Source",
+                "Source Reference", "Extraction Timestamp", "Schema Version"]
+        for c in gone:
+            self.assertNotIn(c, M.UPM_COLUMNS, c)
+            self.assertIn(c, M.UPM_FULL_COLUMNS, c)          # still computed internally for validation
+        r, d = row_of(prod())
+        self.assertEqual(len(M.project_row(r)), len(M.UPM_COLUMNS))
+        self.assertEqual(M.project_row(r)[M.IDX["Thickness"]], d["Thickness"])
 
     def test_every_required_field_has_a_column(self):
         need = ["Product ID", "Sub-Collection", "Original Printed Text", "Product Code / SKU", "Product Name", "Brand", "Collection", "Series",
@@ -37,7 +50,7 @@ class Schema(unittest.TestCase):
                 "Bbox Recovered", "Needs Review", "Review Reason", "Source Reference", "Extraction Timestamp",
                 "Schema Version", "Metadata Status", "Field Status", "Metadata Source"]
         for c in need:
-            self.assertIn(c, M.UPM_COLUMNS, c)
+            self.assertIn(c, M.UPM_FULL_COLUMNS, c)
 
     def test_no_clash_with_legacy_master_tab_name(self):
         self.assertEqual(M.UPM_TAB_NAME, "UNIFIED_PRODUCT_MASTER")
@@ -162,7 +175,7 @@ class Validation(unittest.TestCase):
 
     def set(self, column, value):
         r = self.good()
-        r[M.IDX[column]] = value
+        r[M.FULL_IDX[column]] = value
         return M.validate_row(r)
 
     def test_sku_status_consistency(self):
@@ -192,10 +205,10 @@ class Comparable(unittest.TestCase):
     def test_timestamp_ignored_everything_else_counts(self):
         a = M.build_row(prod(), product_id="P-1", drive=DRIVE, extracted_at="2026-01-01T00:00:00Z")
         b = M.build_row(prod(), product_id="P-1", drive=DRIVE, extracted_at="2027-01-01T00:00:00Z")
-        self.assertNotEqual(a, b)
-        self.assertEqual(M.comparable(a), M.comparable(b))
+        self.assertNotEqual(a, b)                                   # the internal row carries a timestamp ...
+        self.assertEqual(M.comparable(M.project_row(a)), M.comparable(M.project_row(b)))   # ... the sheet row does not
         c = M.build_row(prod(content=b"other bytes"), product_id="P-1", drive=DRIVE, extracted_at="x")
-        self.assertNotEqual(M.comparable(a), M.comparable(c))
+        self.assertNotEqual(M.comparable(M.project_row(a)), M.comparable(M.project_row(c)))
 
 
 if __name__ == "__main__":

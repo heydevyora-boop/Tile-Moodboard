@@ -26,7 +26,7 @@ class Setup(unittest.TestCase):
         self.assertTrue(res["created"])
         self.assertEqual(res["header"], "written")
         self.assertEqual(s.tabs[M.UPM_TAB_NAME], [M.UPM_COLUMNS])
-        self.assertEqual(len(M.UPM_COLUMNS), 55)
+        self.assertEqual(len(M.UPM_COLUMNS), 34)
         self.assertNotIn("Unified ID", s.tabs[M.UPM_TAB_NAME][0])
 
     def test_a_tab_the_owner_emptied_gets_the_header_back(self):

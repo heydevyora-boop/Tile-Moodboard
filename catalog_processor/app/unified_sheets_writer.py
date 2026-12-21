@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from app.unified_drive_handoff import DriveResult
-from app.unified_product_master import (AuthorityError, IDX, PROTECTED_TABS, UPM_COLUMNS, UPM_TAB_NAME, build_row,
+from app.unified_product_master import (AuthorityError, IDX, PROTECTED_TABS, UPM_COLUMNS, UPM_TAB_NAME, build_row, project_row, FULL_IDX,
                                         comparable, now_utc, resolve_worksheet_name, validate_row)
 from app.unified_record import UnifiedProduct
 from app.unified_staging_adapter import (DEFAULT_DELAY, DEFAULT_RETRIES, LiveWritesRefused, PermanentStagingError,
@@ -284,7 +284,8 @@ class UnifiedSheetsWriter:
                                  "image_file": getattr(rec, "image_file", None), "reasons": problems})
                 poisoned.add(uid)
                 continue
-            pid = str(row[IDX["Product ID"]]).strip()
+            pid = str(row[FULL_IDX["Product ID"]]).strip()
+            row = project_row(row)                       # only the owner-approved sheet columns leave this module
             if pid in first and comparable(first[pid]) != comparable(row):
                 rejected.append({"record": uid, "reasons": ["duplicate Product ID with different content in one batch"]})
                 poisoned.add(pid)

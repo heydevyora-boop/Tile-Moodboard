@@ -121,7 +121,7 @@ class SchemaGate(NoNet):
         svc = new_service()
         LiveEnv(self, svc).go()
         header = svc.tabs["UNIFIED_PRODUCT_MASTER"][0]
-        self.assertEqual(len(header), 55)
+        self.assertEqual(len(header), len(M.UPM_COLUMNS))
         self.assertEqual(header, list(M.UPM_COLUMNS))
         self.assertEqual(check_worksheet(svc, SHEET, "UNIFIED_PRODUCT_MASTER")["state"], "ok")
 

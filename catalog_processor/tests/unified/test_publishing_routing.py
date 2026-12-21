@@ -131,7 +131,7 @@ class TrueDryRun(NoNet):
             ws = load_workbook(preview["preview"]).active
             rows = list(ws.iter_rows(values_only=True))
             self.assertEqual(list(rows[0]), M.UPM_COLUMNS)
-            self.assertEqual(len(rows[0]), 55)
+            self.assertEqual(len(rows[0]), len(M.UPM_COLUMNS))
             self.assertEqual(len(rows) - 1, 3)
             d = dict(zip(M.UPM_COLUMNS, rows[1]))
             self.assertEqual(d["Product Name"], "ORACLE")                       # engine text only

@@ -123,7 +123,7 @@ class LiveFlow(NoNet):
             self.assertEqual(r["Product Name"], "ORACLE")
             self.assertEqual(r["Brand"], "Seron")
             self.assertEqual(r["Collection"], "Universal Collection")
-            self.assertEqual(r["Metadata Source"], "unified_metadata_engine/Text")
+            self.assertEqual(r["Method"], "Text")
             self.assertNotEqual(r["Product ID"], r["Product Code / SKU"])
         # --- MASTER: text cells filled, schema + everything else untouched
         self.assertEqual(svc.tabs["MASTER"][0], HEADER)

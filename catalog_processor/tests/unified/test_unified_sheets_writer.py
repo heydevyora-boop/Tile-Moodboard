@@ -160,7 +160,6 @@ class Upsert(NoNetwork):
         self.assertEqual((rep["inserted"], rep["updated"], rep["unchanged"]), (0, 1, 0))
         self.assertEqual(len(svc.tabs[M.UPM_TAB_NAME]), 4)
         self.assertEqual(svc.tabs[M.UPM_TAB_NAME][2][M.IDX["Image SHA256"]], changed[0].image_sha256)
-        self.assertEqual(svc.tabs[M.UPM_TAB_NAME][2][M.IDX["Extraction Timestamp"]], "t2")
 
     def test_same_batch_duplicate_ids_collapse_or_reject(self):
         svc, w = new_writer()
