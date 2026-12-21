@@ -10,6 +10,17 @@ what is printed, only how it is encoded (unencodable characters become '?' inste
 import sys
 
 
+def say(message: str) -> None:
+    """Print a status line that is ALWAYS visible. The extractor's quiet mode (a stdout filter that drops lines without an
+    error word) must not hide the unified workflow's own progress, e.g. which tiles reached the sheet."""
+    stream = getattr(sys.stdout, "_destination", sys.stdout)
+    try:
+        stream.write(message + "\n")
+        stream.flush()
+    except Exception:  # noqa: BLE001
+        print(message)
+
+
 def ensure_utf8_console(streams=None) -> bool:
     """Reconfigure stdout/stderr (or the given streams) to UTF-8 with errors='replace'. True when any stream was changed."""
     changed = False

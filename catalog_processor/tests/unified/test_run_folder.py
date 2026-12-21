@@ -28,7 +28,8 @@ class RunFolder(unittest.TestCase):
             R.split_flags(["x", "--dry-run", "--live", "p"])
         env = {}
         R.apply_mode("live", env)
-        self.assertEqual(env, {"UNIFIED_METADATA_ENABLED": "true", "UNIFIED_METADATA_DRY_RUN": "false"})
+        self.assertEqual(env, {"UNIFIED_METADATA_ENABLED": "true", "UNIFIED_METADATA_DRY_RUN": "false",
+                               "UNIFIED_METADATA_ALLOW_FULL": "true"})       # --live reads every page unless the .env says otherwise
         env = {}
         R.apply_mode("dry-run", env)
         self.assertEqual(env["UNIFIED_METADATA_DRY_RUN"], "true")

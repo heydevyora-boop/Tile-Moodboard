@@ -67,7 +67,10 @@ HUNK_STRIP_OLD = '''        catalog_dir = (
         )'''
 
 # fifth documented hunk: `python main_step6_complete.py --pipeline` goes through the shared unified orchestration
-HUNK_PIPELINE_NEW = '''        # Same shared unified orchestration as usb_agent.py / run_folder.py (flag off = plain process_drive).
+HUNK_PIPELINE_NEW = '''        # Same shared unified orchestration as usb_agent.py / run_folder.py. Typed by hand, this command is LIVE unless the
+        # .env (or --dry-run) says otherwise: images -> Drive, text -> UNIFIED_PRODUCT_MASTER.
+        from app.unified_live_defaults import apply_live_defaults
+        apply_live_defaults(env_file=str(env_path), argv=sys.argv)
         from app.unified_usb_hook import process_drive_with_unified
         process_drive_with_unified(
             drive,

@@ -87,6 +87,9 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys
     from app.console_utf8 import ensure_utf8_console
+    from app.unified_live_defaults import apply_live_defaults
     ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
+    apply_live_defaults(env_file=str(Path(__file__).resolve().parent.parent / ".env"), argv=sys.argv)   # live unless .env/--dry-run says otherwise
     main()

@@ -13,6 +13,8 @@ import hashlib
 import os
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from app.console_utf8 import say
+
 
 class TileStreamer:
     def __init__(self, hook: Any, collector: Any, env: Dict[str, str], dry: bool, stage_kwargs: Dict[str, Any],
@@ -42,7 +44,7 @@ class TileStreamer:
         self.pages, self.done, self.failed, self.held = {}, set(), 0, 0
         self.blocked = ""
         if self.profile is None:
-            print(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile, per-tile publishing skipped")
+            say(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile, per-tile publishing skipped")
             return
         # same safety guard as a whole-PDF run: a PDF over the profile's page cap needs UNIFIED_METADATA_ALLOW_FULL=true
         cap = self.profile.get("max_pages_without_approval")
@@ -55,7 +57,7 @@ class TileStreamer:
                 if total > cap:
                     self.blocked = (f"{os.path.basename(self.pdf)} has {total} pages but the approved scope is {cap}; "
                                     f"set UNIFIED_METADATA_ALLOW_FULL=true in .env to read names from every page")
-                    print(f"[unified-metadata] NOTE: {self.blocked}")
+                    say(f"[unified-metadata] NOTE: {self.blocked}")
             except Exception:  # noqa: BLE001 -- unknown page count: do not block
                 pass
 
@@ -76,7 +78,7 @@ class TileStreamer:
                          pages=[page], use_gemini=False, allow_full=allow_full)
             recs = [r.to_dict() for r in res["records"]]
         except Exception as exc:  # noqa: BLE001 -- reported; the tile is still published without invented names
-            print(f"[unified-metadata]   page {page}: names not read ({type(exc).__name__}: {exc})")
+            say(f"[unified-metadata]   page {page}: names not read ({type(exc).__name__}: {exc})")
         self.pages[page] = recs
         return recs
 
@@ -104,10 +106,10 @@ class TileStreamer:
                                    pdf_name=os.path.basename(self.pdf), catalogue_name=cat_name, catalogue_source=cat_src,
                                    profile_collection_hint=p.get("collection"))
             h.apply_skus_to_products(products, existing=self.existing_skus)
-            from app.unified_sku_wiring import sku_fields
+            from app.unified_sku_wiring import sku_identity
             for pr in products:
                 if pr.product_code:
-                    self.existing_skus[pr.product_code] = tuple(str(v) for v in sku_fields(pr).values())
+                    self.existing_skus[pr.product_code] = sku_identity(pr)
             brand_fn = self.kw.get("brand_fn")
             ids = {pr.unified_id: product_id for pr in products}
             rep = h.publish_unified(products, ids, collector=self.collector, env=self.env, dry_run=self.dry,
@@ -120,21 +122,21 @@ class TileStreamer:
             held = u.get("rejected") or []
             where = f"p{page} {os.path.basename(self.pdf)}"
             if wrote and not u.get("errors") and not u.get("error"):
-                print(f"[unified-metadata] tile {where} -> UNIFIED_PRODUCT_MASTER written ({product_id})")
+                say(f"[unified-metadata] tile {where} -> UNIFIED_PRODUCT_MASTER written ({product_id})")
                 self.done.add((page, idx))
                 return True
             if held and not u.get("errors") and not u.get("error") and not wrote:
                 why = "; ".join(sorted({r for x in held for r in x.get("reasons", [])}))[:200]
-                print(f"[unified-metadata] tile {where} HELD BACK (not written, image stays in Drive): {why}")
+                say(f"[unified-metadata] tile {where} HELD BACK (not written, image stays in Drive): {why}")
                 self.held += 1
                 self.done.add((page, idx))          # a decided outcome: the end-of-PDF backfill would reach the same answer
                 return False
-            print(f"[unified-metadata] tile {where} NOT written ({rep.get('publish_status')}); retried when the PDF ends")
+            say(f"[unified-metadata] tile {where} NOT written ({rep.get('publish_status')}); retried when the PDF ends")
             self.failed += 1
             return False
         except Exception as exc:  # noqa: BLE001 -- never stops the extraction; the end-of-PDF backfill retries it
             self.failed += 1
-            print(f"[unified-metadata] tile publish failed ({type(exc).__name__}: {exc}); will be retried when the PDF ends")
+            say(f"[unified-metadata] tile publish failed ({type(exc).__name__}: {exc}); will be retried when the PDF ends")
             return False
 
     def covers_all_images(self, catalog_dir: str) -> bool:

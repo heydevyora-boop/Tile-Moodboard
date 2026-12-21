@@ -171,6 +171,17 @@ class PerTile(TwoCatalogueDrive):
         self.assertTrue(self.headers_seen)
         self.assertTrue(all(h == M.UPM_COLUMNS for h in self.headers_seen))
 
+    def test_sku_written_tile_by_tile_survives_the_end_of_pdf_backfill(self):
+        """If the backfill has to run (e.g. the extractor gave no output folder), it must not blank the SKUs already published."""
+        from pathlib import Path
+        self.process_drive = lambda drive_path: [self.mod.process_pdf(pdf_path=Path(p)) for p in self.pdfs]   # no catalog_output_directory
+        (_res, log) = self.go()
+        rows = self.svc.tabs[M.UPM_TAB_NAME][1:]
+        self.assertEqual(len(rows), 4)
+        sku = M.UPM_COLUMNS.index("Product Code / SKU")
+        self.assertTrue(all(r[sku] for r in rows), [r[sku] for r in rows])
+        self.assertIn("Unified rows prepared", log)                   # the backfill really did run
+
     def test_an_old_layout_tab_stops_the_run_before_any_extraction(self):
         self.svc.tabs[M.UPM_TAB_NAME] = [list(M.UPM_FULL_COLUMNS), ["v"] * len(M.UPM_FULL_COLUMNS)]
         before = [list(r) for r in self.svc.tabs[M.UPM_TAB_NAME]]

@@ -249,10 +249,10 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
                                           "page_scope": r["page_scope"]}
     sku_report = apply_skus_to_products(all_products, existing=existing_skus)   # collisions across the whole drive
     if existing_skus is not None:                              # running map across catalogues published one by one
-        from app.unified_sku_wiring import sku_fields
+        from app.unified_sku_wiring import sku_identity
         for p in all_products:
             if p.product_code:
-                existing_skus[p.product_code] = tuple(str(v) for v in sku_fields(p).values())
+                existing_skus[p.product_code] = sku_identity(p)
     crosswalk = [{"unified_id": p.unified_id, "product_id": (product_id_for(pdf_of[p.unified_id], p) if product_id_for
                                                              else (product_id_fn(pdf_of[p.unified_id], p.image_index)
                                                                    if product_id_fn else None)),

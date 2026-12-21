@@ -127,7 +127,10 @@ def main():
 
 if __name__ == "__main__":
 
+    from pathlib import Path
     from app.console_utf8 import ensure_utf8_console
+    from app.unified_live_defaults import apply_live_defaults
     ensure_utf8_console()
+    apply_live_defaults(env_file=str(Path(__file__).resolve().parent.parent / ".env"), argv=sys.argv)   # children inherit it
 
     main()

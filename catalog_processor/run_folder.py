@@ -41,6 +41,9 @@ def apply_mode(mode, environ=os.environ) -> None:
     if mode:
         environ["UNIFIED_METADATA_ENABLED"] = "true"
         environ["UNIFIED_METADATA_DRY_RUN"] = "true" if mode == "dry-run" else "false"
+    if mode == "live":              # a whole catalogue is the point of --live: read names from every page unless .env says otherwise
+        from app.unified_live_defaults import apply_live_defaults
+        apply_live_defaults(environ, env_file=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 
 def resolve_folder(argv, ask=input) -> str:

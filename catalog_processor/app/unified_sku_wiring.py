@@ -23,6 +23,13 @@ def sku_fields(rec) -> Dict[str, Any]:
             "size": rec.size, "finish": rec.finish, "colour_variant": rec.colour_variant}
 
 
+def sku_identity(rec) -> Tuple[str, ...]:
+    """The identity tuple assign_skus compares (normalised: case, spacing, None). Register accepted SKUs with THIS, so the same
+    product met again is a repeat, never a collision with itself."""
+    from app.unified_sku import _identity
+    return _identity(sku_fields(rec))
+
+
 def apply_skus_to_products(products: Iterable[Any], dic: Optional[Dict[str, Any]] = None,
                            existing: Optional[Dict[str, Tuple[str, ...]]] = None) -> Dict[str, Any]:
     products: List[Any] = list(products)

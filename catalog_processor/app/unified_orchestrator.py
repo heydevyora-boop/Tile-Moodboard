@@ -79,7 +79,7 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                      boundary_module: Any = None, boundary_kind: str = "usb",
                      prepare_stage: Optional[Callable[[Any, DriveResultCollector, bool], Optional[Dict[str, Any]]]] = None,
                      can_stage_after_failure: bool = True, incremental: bool = False,
-                     tile_stream: bool = False) -> Any:
+                     tile_stream: bool = False, preflight: Optional[Callable[[], None]] = None) -> Any:
     """Run ONE legacy extraction under the unified workflow and return the legacy result unchanged.
 
     * flag off  -> ``legacy_call()`` and nothing else (a DISABLED notice says so).
@@ -146,6 +146,8 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
         except Exception as exc:  # noqa: BLE001
             streamer = None
             print(f"[unified-metadata] per-tile publishing unavailable ({type(exc).__name__}: {exc}); publishing per catalogue")
+    if preflight is not None and not dry:
+        preflight()                         # e.g. the command-line route: tab + header ready (or stop) BEFORE any extraction
     if streamer is not None and listener_module is not None:
         def tile_listener(product_id: str, image: Any, uploaded: Any) -> None:
             collector.record(product_id, image, uploaded)
@@ -303,6 +305,33 @@ def cli_results_to_stage(results: Any, pdf_path: str, collector: DriveResultColl
             "brand_fn": (lambda pdf: brand) if brand else None}
 
 
+def sheet_preflight(env: Optional[Dict[str, str]], service_factory: Optional[Callable[[], Any]] = None,
+                    spreadsheet_id: Optional[str] = None) -> None:
+    """Live runs only: make sure the UNIFIED_PRODUCT_MASTER tab and its 34-column header exist; stop BEFORE extraction when the
+    tab still holds an older layout (same rule as the per-tile route). Any other problem is reported and the run goes on."""
+    e_ = env if env is not None else os.environ
+    try:
+        from app.unified_product_master import resolve_worksheet_name
+        from app.unified_sheet_setup import setup_unified_sheet
+        from app.unified_sheets_writer import resolve_spreadsheet_id
+        factory = service_factory
+        if factory is None:
+            from app.google_services import get_sheets_service          # the existing Google authentication path
+            factory = get_sheets_service
+        sid = resolve_spreadsheet_id(e_, spreadsheet_id)
+        res = setup_unified_sheet(factory(), sid, resolve_worksheet_name(e_))
+        print(f"[unified-metadata] sheet tab {res['tab']}: header {res['header']}"
+              + (f" ({res['columns']} columns)" if res.get("columns") else "") + (f" -- {res['note']}" if res.get("note") else ""))
+        stop = str(e_.get("UNIFIED_STOP_ON_OLD_SHEET_LAYOUT", "true")).strip().lower() not in ("0", "false", "no", "off")
+        if res.get("header") == "incompatible" and stop:
+            raise SystemExit(
+                f"[unified-metadata] STOPPED before extraction: the {res['tab']} tab still has an older layout, so no row "
+                "could be written. Fix it once with:  python run_folder.py --reset-sheet   (saves a CSV backup first, "
+                "touches only this tab), then run the same command again.")
+    except Exception as exc:  # noqa: BLE001 -- the run goes on; the publish step repeats the same check
+        print(f"[unified-metadata] sheet header setup skipped ({type(exc).__name__}: {exc})")
+
+
 def process_catalog_with_unified(pdf_path, output_root="output", *, legacy: Optional[Callable] = None,
                                  env: Optional[Dict[str, str]] = None, boundary_module: Any = None, **kwargs) -> Any:
     """Drop-in replacement for ``app.catalog_pipeline.process_catalog`` (same arguments, same return value)."""
@@ -324,4 +353,5 @@ def process_catalog_with_unified(pdf_path, output_root="output", *, legacy: Opti
         return {"pdfs": [pdf], "output_root": str(output_root), **extra, **kwargs}
 
     return run_unified_flow(lambda: legacy(pdf_path=pdf_path, output_root=output_root), env=env,
-                            boundary_module=boundary_module, boundary_kind="cli", prepare_stage=prepare)
+                            boundary_module=boundary_module, boundary_kind="cli", prepare_stage=prepare,
+                            preflight=lambda: sheet_preflight(env, kwargs.get("service_factory"), kwargs.get("spreadsheet_id")))
