@@ -19,11 +19,12 @@ boundaries (app.unified_text_guard, persist_tile) and the engine is the only sou
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from app.unified_drive_handoff import DriveResultCollector, file_id_from_url
 from app.unified_join import ExtractedImage
@@ -38,6 +39,40 @@ def load_env_once() -> None:
         load_dotenv()
     except ImportError:
         pass
+
+
+ENV_LEGACY_MASTER_WRITES = "UNIFIED_LEGACY_MASTER_WRITES"
+_LEGACY_MASTER_WRITERS = {"usb": ("append_product",), "cli": ("_append_sheet_record", "append_product_row")}
+
+
+def legacy_master_writes_allowed(env: Optional[Dict[str, str]] = None) -> bool:
+    """Default FALSE: with the unified workflow on, the extractor's own rows (blank name, no metadata) must not be written
+    to the legacy MASTER tab. Only an explicit ``UNIFIED_LEGACY_MASTER_WRITES=true`` restores them."""
+    raw = (os.environ if env is None else env).get(ENV_LEGACY_MASTER_WRITES, "")
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
+@contextlib.contextmanager
+def legacy_master_suppressed(module: Any, kind: str, counter: Dict[str, int]) -> Iterator[None]:
+    """Replace ONLY the extractor's legacy product-row writers (MASTER tab) by a counted no-op. Drive uploads, image
+    extraction, BRANDS/CATALOGS and the backend sync are untouched; restored on exit even after an exception."""
+    saved = []
+
+    def skip(name: str):
+        def _fn(*a: Any, **k: Any) -> bool:
+            counter[name] = counter.get(name, 0) + 1
+            return True
+        _fn.__name__ = f"suppressed_{name}"
+        return _fn
+    for name in _LEGACY_MASTER_WRITERS.get(kind, ()):
+        if module is not None and hasattr(module, name):
+            saved.append((name, getattr(module, name)))
+            setattr(module, name, skip(name))
+    try:
+        yield
+    finally:
+        for name, fn in saved:
+            setattr(module, name, fn)
 
 
 def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, str]] = None, listener_module: Any = None,
@@ -93,12 +128,16 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                 stage_pdf(pdf)              # the catalogue just finished: its rows appear in the sheet NOW, not at the very end
             return out
         wrapped_target.process_pdf = process_pdf_then_publish
+    master_skipped: Dict[str, int] = {}
     result, interrupted = None, None
     try:
         if dry and boundary_module is not None:
             from app.unified_dry_run import dry_run_boundaries      # true dry-run: external writes replaced
             with dry_run_boundaries(boundary_module, recorder, boundary_kind):
                 result = legacy_call()                              # the ONE extraction run
+        elif boundary_module is not None and not legacy_master_writes_allowed(env):
+            with legacy_master_suppressed(boundary_module, boundary_kind, master_skipped):
+                result = legacy_call()                              # live: Drive + images as before, NO legacy MASTER rows
         else:
             result = legacy_call()                                  # the ONE extraction run (live legacy writes)
     except BaseException as exc:  # noqa: BLE001 -- Ctrl+C / crash: publish what finished, then re-raise unchanged
@@ -108,6 +147,9 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
             wrapped_target.process_pdf = original_process_pdf
         if listener_module is not None:
             listener_module.DRIVE_UPLOAD_LISTENER = previous
+    if master_skipped:
+        print(f"[unified-metadata] legacy MASTER tab: {sum(master_skipped.values())} extractor row(s) NOT written "
+              f"(UNIFIED_PRODUCT_MASTER is the only destination; set {ENV_LEGACY_MASTER_WRITES}=true to restore them)")
     if interrupted is not None:
         print(f"[unified-metadata] legacy run ended early ({type(interrupted).__name__}); unified stage will still process "
               "the catalogues that finished")
