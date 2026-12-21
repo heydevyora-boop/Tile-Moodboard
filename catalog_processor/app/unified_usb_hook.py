@@ -101,6 +101,8 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
                       run_dir: str, allow_full: bool = False, use_gemini: bool = False) -> Dict[str, Any]:
     """Unified records for ONE pdf from the legacy run's fresh output. No image extraction happens here."""
     images = read_fresh_images(catalog_dir, started_ts)
+    from app.unified_bbox_recovery import recover_missing_bboxes   # pure local pixel proof for bbox-less images
+    bbox_report = recover_missing_bboxes(pdf_path, images, os.path.join(catalog_dir, "images"))
     profile = select_profile(os.path.basename(pdf_path))
     name_dicts: List[Dict[str, Any]] = []
     status = "no_profile_metadata_not_extracted"
@@ -124,7 +126,7 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
                         catalogue_name=cat_name, catalogue_source=cat_src,
                         profile_collection_hint=(profile or {}).get("collection"))
     return {"products": products, "join": jr, "profile": (profile or {}).get("catalog_id"), "status": status,
-            "images_dir": os.path.join(catalog_dir, "images"), "images": len(images)}
+            "images_dir": os.path.join(catalog_dir, "images"), "images": len(images), "bbox_recovery": bbox_report}
 
 
 def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float, *, out_root: Optional[str] = None,

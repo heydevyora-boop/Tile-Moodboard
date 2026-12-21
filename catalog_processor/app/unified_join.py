@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.unified_record import UnifiedProduct, set_collection
 
 MIN_IOU = 0.5
+RECOVERED_BBOX_CONFIDENCE_CAP = 0.90   # a recovered position is weaker evidence than an extractor-supplied one
 
 
 @dataclass
@@ -37,6 +38,8 @@ class ExtractedImage:
     height: int
     xref: Optional[int] = None
     bboxes: List[Tuple[float, float, float, float]] = field(default_factory=list)   # page placements
+    bbox_recovered: bool = False                    # True when bboxes came from app/unified_bbox_recovery (pixel proof)
+    bbox_recovery_score: Optional[float] = None
 
 
 def iou(a, b) -> float:
@@ -109,6 +112,9 @@ def join(images: List[ExtractedImage], name_records: List[Dict[str, Any]], *, ca
 
         nr, o = max(cl, key=lambda c: c[1])
         rec.association_basis = f"page={img.original_page}; bbox_iou={o}"
+        if img.bbox_recovered:       # position proven by pixels, not supplied by the extractor
+            rec.association_basis += f"; bbox recovered by pixel match (score={img.bbox_recovery_score})"
+            rec.add_flag("bbox_recovered_by_pixel_match")
         rec.series_name = nr.get("series_name")
         rec.brand = nr.get("brand")
         rec.size = nr.get("size")
@@ -117,6 +123,8 @@ def join(images: List[ExtractedImage], name_records: List[Dict[str, Any]], *, ca
         rec.colour_variant = nr.get("colour_variant")
         rec.method = nr.get("method")
         rec.confidence = nr.get("confidence")
+        if img.bbox_recovered and rec.confidence is not None:
+            rec.confidence = min(float(rec.confidence), RECOVERED_BBOX_CONFIDENCE_CAP)
         rec.candidate_names = list(nr.get("candidate_names") or [])
         status = nr.get("status") or "needs_review"
         if status in ("verified", "structural") and nr.get("product_name"):
