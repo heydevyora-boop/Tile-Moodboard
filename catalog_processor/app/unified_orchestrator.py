@@ -78,7 +78,8 @@ def legacy_master_suppressed(module: Any, kind: str, counter: Dict[str, int]) ->
 def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, str]] = None, listener_module: Any = None,
                      boundary_module: Any = None, boundary_kind: str = "usb",
                      prepare_stage: Optional[Callable[[Any, DriveResultCollector, bool], Optional[Dict[str, Any]]]] = None,
-                     can_stage_after_failure: bool = True, incremental: bool = False) -> Any:
+                     can_stage_after_failure: bool = True, incremental: bool = False,
+                     tile_stream: bool = False) -> Any:
     """Run ONE legacy extraction under the unified workflow and return the legacy result unchanged.
 
     * flag off  -> ``legacy_call()`` and nothing else (a DISABLED notice says so).
@@ -105,6 +106,29 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
     staged: set = set()                     # catalogues already published, one by one, while the legacy run was going
     running_skus: Dict[str, Any] = {}       # SKUs accepted so far: later catalogues are collision-checked against them
 
+    streamer: Any = None
+    if (tile_stream and incremental and not dry and prepare_stage is not None and listener_module is not None
+            and can_stage_after_failure):          # never import the legacy module just to set streaming up
+        try:
+            from app.unified_tile_stream import TileStreamer
+            sk = dict(prepare_stage(None, collector, dry))
+            sk.pop("pdfs", None)
+            out_root = sk.pop("output_root")
+            import datetime
+            tile_run = os.path.join(out_root, "_unified_staging", "tiles_" + datetime.datetime.now(
+                datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
+            streamer = TileStreamer(hook, collector, env if env is not None else dict(os.environ), dry, sk, tile_run,
+                                    running_skus, name_runner=sk.get("name_runner"))
+            print("[unified-metadata] per-tile publishing ON: every tile goes to UNIFIED_PRODUCT_MASTER right after its upload")
+        except Exception as exc:  # noqa: BLE001
+            streamer = None
+            print(f"[unified-metadata] per-tile publishing unavailable ({type(exc).__name__}: {exc}); publishing per catalogue")
+    if streamer is not None and listener_module is not None:
+        def tile_listener(product_id: str, image: Any, uploaded: Any) -> None:
+            collector.record(product_id, image, uploaded)
+            streamer.tile(product_id, image, uploaded)
+        listener_module.DRIVE_UPLOAD_LISTENER = tile_listener
+
     def stage_pdf(pdf: Any) -> None:
         try:
             stage = dict(prepare_stage(None, collector, dry))
@@ -122,10 +146,16 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
         wrapped_target, original_process_pdf = listener_module, listener_module.process_pdf
 
         def process_pdf_then_publish(*a: Any, **k: Any) -> Any:
-            out = original_process_pdf(*a, **k)
             pdf = k.get("pdf_path", a[0] if a else None)
+            if streamer is not None and pdf is not None:
+                streamer.begin(pdf)
+            out = original_process_pdf(*a, **k)
             if pdf is not None:
-                stage_pdf(pdf)              # the catalogue just finished: its rows appear in the sheet NOW, not at the very end
+                if streamer is not None and streamer.covers_all_images(str(k.get("catalog_output_directory") or "")):
+                    staged.add(os.path.normcase(os.path.abspath(str(pdf))))
+                    print(f"[unified-metadata] {os.path.basename(str(pdf))}: all tiles already published one by one")
+                else:
+                    stage_pdf(pdf)              # the catalogue just finished: its rows appear in the sheet NOW, not at the very end
             return out
         wrapped_target.process_pdf = process_pdf_then_publish
     master_skipped: Dict[str, int] = {}

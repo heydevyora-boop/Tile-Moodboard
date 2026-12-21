@@ -340,7 +340,7 @@ def process_drive_with_unified(drive_path, *, legacy: Optional[Callable] = None,
 
     return run_unified_flow(lambda: legacy(drive_path), env=env, listener_module=listener_module,
                             boundary_module=listener_module, boundary_kind="usb", prepare_stage=prepare,
-                            can_stage_after_failure=can_stage, incremental=True)
+                            can_stage_after_failure=can_stage, incremental=True, tile_stream=True)
 
 
 def _banner(env: Optional[Dict[str, str]], dry: bool) -> None:

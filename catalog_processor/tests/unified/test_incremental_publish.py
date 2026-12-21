@@ -117,5 +117,56 @@ class TwoCatalogueDrive(NoNet):
         self.assertEqual(len(os.listdir(base)), 2)                              # one preview run per catalogue
 
 
+class PerTile(TwoCatalogueDrive):
+    """Each tile reaches UNIFIED_PRODUCT_MASTER right after ITS upload, not when the PDF/drive ends."""
+
+    def process_pdf(self, pdf_path, **kw):
+        stem = os.path.splitext(os.path.basename(str(pdf_path)))[0].strip()
+        pg = 3 if str(pdf_path).endswith("one.pdf") else 4
+        d = os.path.join(self.out, stem); os.makedirs(os.path.join(d, "images"), exist_ok=True)
+        rows = []
+        for i in (1, 2):
+            fn = f"t{i}.png"; path = os.path.join(d, "images", fn); open(path, "wb").write(f"{stem}-{i}".encode())
+            rows.append([pg, i, fn, 100, 100, i * 100, 0, i * 100 + 90, 90])
+            before = len(upm(self.svc))
+            url = f"https://drive.google.com/file/d/{stem[-3:].upper()}FILE{i}0000/view"
+            self.mod.DRIVE_UPLOAD_LISTENER(f"{stem[-3:].upper()}-{i}", {"path": path, "filename": fn, "page": pg, "image_index": i,
+                                           "image_type": "BASE", "width": 100, "height": 100,
+                                           "page_bbox": (i * 100, 0, i * 100 + 90, 90)},
+                                           {"id": f"{stem[-3:].upper()}FILE{i}0000", "webViewLink": url})
+            self.tile_counts.append((stem[-3:], i, before, len(upm(self.svc))))        # rows before/after THIS tile's upload
+        with open(os.path.join(d, "images.csv"), "w", newline="") as f:
+            w = csv.writer(f); w.writerow(["page", "image_index", "filename", "width", "height", "bbox_x0", "bbox_y0", "bbox_x1", "bbox_y1"])
+            w.writerows(rows)
+        return {"ok": True}
+
+    test_first_catalogue_is_in_the_sheet_before_the_second_one_starts = None      # covered by the parent class
+    test_a_failing_second_catalogue_keeps_the_first_published = None
+    test_repeat_run_is_idempotent_with_incremental_publishing = None
+    test_dry_run_publishes_nothing_but_still_previews_each_catalogue = None
+
+    def process_drive(self, drive_path):
+        from pathlib import Path
+        return [self.mod.process_pdf(pdf_path=Path(p), catalog_output_directory=Path(self.out) / os.path.splitext(os.path.basename(p))[0].strip())
+                for p in self.pdfs]
+
+    def setUp(self):
+        super().setUp()
+        self.tile_counts = []
+        self.mod.process_pdf = self.process_pdf
+
+    def test_every_tile_is_written_immediately_and_nothing_is_written_twice(self):
+        (_res, log) = self.go()
+        self.assertEqual([c[2:] for c in self.tile_counts], [(0, 1), (1, 2), (2, 3), (3, 4)])   # +1 row per tile, in order
+        self.assertEqual(len(upm(self.svc)), 4)
+        self.assertIn("per-tile publishing ON", log)
+        self.assertIn("all tiles already published one by one", log)
+        self.assertNotIn("Unified rows published", log.split("per-tile publishing ON")[1].split("already published one by one")[-1])
+
+    def test_dry_run_never_streams_to_the_sheet(self):
+        self.go(env={"UNIFIED_METADATA_ENABLED": "true"})
+        self.assertEqual(self.svc.tabs.get(M.UPM_TAB_NAME), None)
+
+
 if __name__ == "__main__":
     unittest.main()
