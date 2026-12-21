@@ -184,8 +184,9 @@ class ImagesStillMatchMetadata(unittest.TestCase):
 
 
 PROTECTED_FILES = ["app/image_extractor.py", "app/gemini_service.py", "app/google_services.py", "app/drive_folders.py",
-                   "app/backend_sync.py", "app/catalog_pipeline.py", "app/database.py", "usb_agent.py"]
-# main_step6_complete.py is changed on purpose (3 additive hunks) and is verified hunk-by-hunk in
+                   "app/backend_sync.py", "app/database.py", "usb_agent.py"]
+# app/catalog_pipeline.py is changed on purpose (output-boundary guard) and verified function-by-function in
+# test_pathA_text_guard.py. main_step6_complete.py is changed on purpose (3 additive hunks) and is verified hunk-by-hunk in
 # test_extractor_preservation.py
 NEW_MODULES = ["app/unified_product_master.py", "app/unified_sheets_writer.py", "app/unified_drive_handoff.py"]
 FORBIDDEN_IMPORTS = ("main_step6_complete", "app.gemini_service", "app.image_extractor", "app.catalog_pipeline",

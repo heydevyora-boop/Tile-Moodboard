@@ -1,4 +1,5 @@
 from app.scene_angle_engine import save_scene_angles
+from app.unified_text_guard import strip_catalogue_text, strip_catalogue_text_all
 from PIL import Image
 import imagehash
 from pathlib import Path
@@ -1970,6 +1971,9 @@ def _append_sheet_record(
     function is used when no spreadsheet ID is configured.
     """
     global _SHEET_HEADERS_READY
+
+    # Catalogue text comes only from the Unified Metadata Engine; this pipeline's own guesses are never written.
+    record = strip_catalogue_text(record)
 
     if (
         SPREADSHEET_ID
@@ -4895,6 +4899,8 @@ def save_report(
         output_dir /
         "catalog_report.csv"
     )
+
+    results = strip_catalogue_text_all(results)   # report = output boundary (Unified Metadata Engine is the only text source)
 
     json_path.write_text(
         json.dumps(
