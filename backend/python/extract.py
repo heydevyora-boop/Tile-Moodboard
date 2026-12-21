@@ -45,6 +45,8 @@ import time
 import traceback
 import unicodedata
 
+import unified_text   # catalogue product text comes only from the Unified Metadata Engine
+
 try:
     import pymupdf as fitz  # PyMuPDF's new import name
 except ImportError:
@@ -1111,6 +1113,7 @@ def extract(pdf_path, brand, output_dir, uploader):
     # tradeoff is that a large catalog's total run time is roughly the sum
     # of every image's own Drive round-trip, since nothing overlaps.
     sheet_rows = []
+    uploaded_for_sheet = []   # tiles uploaded to Drive; their Sheet rows are built after the engine sets the text
 
     for page_num in range(total_pages):
         page = doc[page_num]
@@ -1231,11 +1234,11 @@ def extract(pdf_path, brand, output_dir, uploader):
                 detection_text = scoped_text if scoped_text.strip() else page_text
 
                 detected_size = detect_size(detection_text)
-                detected_finish = detect_one_of(detection_text, FINISH_KEYWORDS)
+                # finish / colour / product code are NOT detected any more: catalogue text comes only from the
+                # Unified Metadata Engine (unified_text.py). detected_size stays because the aspect-ratio crop
+                # below is IMAGE handling that reads it; it is never written out as metadata.
                 detected_type = detect_type(detection_text)
                 detected_room = detect_room(detection_text)
-                detected_color = detect_one_of(detection_text, COLOR_KEYWORDS)
-                detected_code = detect_product_code(detection_text)
 
                 # Duplicate detection: the same photo sometimes appears more
                 # than once in a catalog (e.g. reused across a product's
@@ -1292,7 +1295,6 @@ def extract(pdf_path, brand, output_dir, uploader):
                 if target_ratio:
                     image_bytes = crop_to_aspect_ratio(image_bytes, target_ratio)
 
-                name = guess_name(detection_text, brand, page_num + 1, image_index)
                 filename = f"{slugify(brand)}-p{page_num + 1}-{image_index}.{ext}"
                 local_path = os.path.join(output_dir, filename)
 
@@ -1300,19 +1302,16 @@ def extract(pdf_path, brand, output_dir, uploader):
                     f.write(image_bytes)
 
                 tile = {
-                    'name': name,
-                    'size': detected_size,
-                    'finish': detected_finish,
                     'type': detected_type,
-                    'colorTone': detected_color,
                     'bestRoom': detected_room,
-                    'productCode': detected_code,
                     'sourcePage': page_num + 1,
                     'imageBbox': list(image_rect) if image_rect else None,
                     'imageStorage': 'local',
                     'imageUrl': None,
                     'imageLocalPath': local_path,
                 }
+                # catalogue text starts blank; unified_text.enrich_tiles() fills it from the engine after the loop
+                unified_text.blank_text(tile, brand, len(tiles) + 1, 'unavailable', 'engine not run yet')
                 tiles.append(tile)
 
                 # Upload THIS image to Drive now and wait for it to finish
@@ -1326,11 +1325,7 @@ def extract(pdf_path, brand, output_dir, uploader):
                         image_url = uploader.upload_image(local_path, filename)
                         tile['imageUrl'] = image_url
                         tile['imageStorage'] = 'drive'
-                        sheet_rows.append([
-                            tile['name'], brand, tile['size'] or '', tile['finish'] or '',
-                            tile['type'], tile['colorTone'] or '', tile['bestRoom'] or '',
-                            tile['productCode'] or '', image_url or '',
-                        ])
+                        uploaded_for_sheet.append(tile)     # row is built AFTER the engine has set the text
                         log_progress(f"Page {page_num + 1}/{total_pages}: uploaded {filename} to Drive")
                     except Exception as e:  # noqa: BLE001 -- one failed upload shouldn't lose the rest
                         message = f"Drive upload failed for {filename}: {e}"
@@ -1348,6 +1343,19 @@ def extract(pdf_path, brand, output_dir, uploader):
 
     if pages_with_no_images:
         warnings.append(f"{pages_with_no_images} page(s) had no images and were skipped")
+
+    metadata_report = unified_text.enrich_tiles(tiles, pdf_path, brand, output_dir)
+    log_progress(
+        f"Catalogue text: {metadata_report['status']} (profile={metadata_report['profile']}, "
+        f"verified={metadata_report['verified']}, needs_review={metadata_report['needs_review']})"
+        + (f" -- {metadata_report['reason']}" if metadata_report['reason'] else '')
+    )
+    for tile in uploaded_for_sheet:
+        sheet_rows.append([
+            tile['name'], brand, tile['size'] or '', tile['finish'] or '',
+            tile['type'], tile['colorTone'] or '', tile['bestRoom'] or '',
+            tile['productCode'] or '', tile['imageUrl'] or '',
+        ])
 
     if sheet_rows:
         log_progress(f"Appending {len(sheet_rows)} row(s) to Sheet...")
@@ -1384,6 +1392,7 @@ def extract(pdf_path, brand, output_dir, uploader):
         'semanticRejections': semantic_rejections,
         'semanticValidation': 'on' if validator.enabled else 'unavailable',
         'storageMode': 'drive' if uploader.enabled else 'local',
+        'metadata': metadata_report,
     }
 
 

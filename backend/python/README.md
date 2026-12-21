@@ -26,3 +26,16 @@ python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
+
+## Catalogue product text (Unified Metadata Engine only)
+
+`extract.py` no longer guesses catalogue text from the PDF. Tile `name`, `size`, `finish`, `colorTone` and `productCode`
+come only from the Unified Metadata Engine (`unified_text.py`, engine in `../../catalog_processor`), and only when
+`UNIFIED_METADATA_ENABLED=true` and the PDF file name matches a catalogue profile
+(`catalog_processor/config/name_profiles`). Otherwise those fields are blank, `name` is a positional placeholder
+(`<brand> -- Page N Tile M`, because `Tile.name` is required) and each tile carries `metadataStatus`
+(`verified`, `structural`, `needs_review`, `unsupported` or `unavailable`), `metadataReason`, `sku`, `collection`, `thickness`.
+`UNIFIED_ENGINE_ROOT` overrides the engine location; `UNIFIED_METADATA_ALLOW_FULL=true` lifts the profile page cap.
+The Docker image copies only `python/`, so the engine must be added to the image (and its requirements installed) before
+supported catalogues get engine text there; until then every upload fails closed to blank text. Image extraction,
+`type`/`bestRoom` classification and the aspect-ratio crop are unchanged.
