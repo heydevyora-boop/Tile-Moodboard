@@ -97,6 +97,62 @@ def read_fresh_images(catalog_dir: str, started_ts: float) -> List[ExtractedImag
     return out
 
 
+def _page_ranges(pages: Sequence[int]) -> str:
+    """[1,2,3,7] -> '1-3,7' (log readability only)."""
+    pages = sorted(set(pages))
+    out, i = [], 0
+    while i < len(pages):
+        j = i
+        while j + 1 < len(pages) and pages[j + 1] == pages[j] + 1:
+            j += 1
+        out.append(str(pages[i]) if i == j else f"{pages[i]}-{pages[j]}")
+        i = j + 1
+    return ",".join(out) or "none"
+
+
+def compute_page_scope(pdf_path: str, profile: Optional[Dict[str, Any]], allow_full: bool,
+                       pages_report: Optional[Sequence[Dict[str, Any]]], status: str) -> Dict[str, Any]:
+    """What the metadata engine was allowed to read and what it actually read. Read-only; changes no behaviour.
+
+    effective_limit: the profile's `max_pages_without_approval` in default mode, "unlimited" in full mode or when the
+    profile has no cap. pages_skipped lists every page of the PDF the engine did not process (so nothing is skipped
+    silently): in default mode with a PDF over the cap the engine refuses the whole PDF (PageLimitError), so all pages
+    are skipped; it never silently truncates to the first N pages.
+    """
+    total: Optional[int] = None
+    try:
+        import pymupdf
+        with pymupdf.open(pdf_path) as doc:
+            total = len(doc)
+    except Exception:  # noqa: BLE001 - a file pymupdf cannot open (e.g. a test stub) just means "unknown"
+        pass
+    cap = (profile or {}).get("max_pages_without_approval") or None
+    full = bool(allow_full)
+    processed = None if pages_report is None else sorted({int(p["page"]) for p in pages_report})
+    if processed is None and not status.startswith("metadata_extracted"):
+        processed = []                                       # the engine did not run or refused: nothing was processed
+    skipped = None if (total is None or processed is None) else [p for p in range(1, total + 1) if p not in set(processed)]
+    return {"pdf_pages": total, "profile_cap": cap, "full_mode": full,
+            "effective_limit": "unlimited" if (full or not cap) else cap,
+            "cap_overridden": bool(full and cap and total and total > cap),
+            "over_cap": bool(cap and total and total > cap),
+            "pages_processed": None if processed is None else len(processed),
+            "pages_skipped": skipped, "complete": None if skipped is None else (not skipped), "status": status}
+
+
+def log_page_scope(pdf_name: str, scope: Dict[str, Any]) -> None:
+    sk = scope["pages_skipped"]
+    print(f"[unified-metadata] pages | {pdf_name} | pdf_pages={scope['pdf_pages']} | profile_cap={scope['profile_cap']} | "
+          f"full_mode={scope['full_mode']} | effective_limit={scope['effective_limit']} | "
+          f"processed={scope['pages_processed']} | skipped={'unknown' if sk is None else len(sk)}"
+          f"{'' if not sk else ' (' + _page_ranges(sk) + ')'} | {scope['status'].split(':')[0]}")
+    if scope["over_cap"] and not scope["full_mode"]:
+        print(f"[unified-metadata] NOTE: {pdf_name} has {scope['pdf_pages']} pages, over the profile cap of {scope['profile_cap']}: "
+              f"metadata was NOT read (images are unaffected). Set {ENV_ALLOW_FULL}=true to process every page.")
+    if scope["full_mode"] and scope["complete"] is False:
+        print(f"[unified-metadata] WARNING: full mode is on but {len(sk)} page(s) were not processed: {_page_ranges(sk)}")
+
+
 def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, name_runner: Optional[Callable] = None,
                       run_dir: str, allow_full: bool = False, use_gemini: bool = False) -> Dict[str, Any]:
     """Unified records for ONE pdf from the legacy run's fresh output. No image extraction happens here."""
@@ -106,6 +162,7 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
     profile = select_profile(os.path.basename(pdf_path))
     name_dicts: List[Dict[str, Any]] = []
     status = "no_profile_metadata_not_extracted"
+    pages_report = None
     if profile and images:
         runner = name_runner
         if runner is None:
@@ -114,9 +171,18 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
             res = runner(pdf_path, profile, os.path.join(run_dir, "names"),
                          pages=None, use_gemini=use_gemini, allow_full=allow_full)   # all pages: same inputs as the validated run
             name_dicts = [r.to_dict() for r in res["records"]]
+            pages_report = res.get("pages")
             status = "metadata_extracted"
         except Exception as exc:  # noqa: BLE001  (e.g. PageLimitError guard) -> reported, never fatal
             status = f"metadata_skipped:{type(exc).__name__}:{exc}"
+    scope = compute_page_scope(pdf_path, profile, allow_full, pages_report, status)
+    log_page_scope(os.path.basename(pdf_path), scope)
+    try:                                                      # a small local record of the same facts, next to the run's names/ dir
+        os.makedirs(run_dir, exist_ok=True)
+        with open(os.path.join(run_dir, "page_scope.json"), "w", encoding="utf-8") as f:
+            json.dump(scope, f, indent=1)
+    except OSError:
+        pass
     catalog_id = (profile or {}).get("catalog_id") or re.sub(r"[^a-z0-9]+", "_", os.path.splitext(
         os.path.basename(pdf_path))[0].lower()).strip("_")[:40]
     cat_name = (profile or {}).get("catalogue_name") or catalogue_from_pdf_name(pdf_path)
@@ -126,7 +192,8 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
                         catalogue_name=cat_name, catalogue_source=cat_src,
                         profile_collection_hint=(profile or {}).get("collection"))
     return {"products": products, "join": jr, "profile": (profile or {}).get("catalog_id"), "status": status,
-            "images_dir": os.path.join(catalog_dir, "images"), "images": len(images), "bbox_recovery": bbox_report}
+            "images_dir": os.path.join(catalog_dir, "images"), "images": len(images), "bbox_recovery": bbox_report,
+            "page_scope": scope}
 
 
 def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float, *, out_root: Optional[str] = None,
@@ -160,7 +227,8 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
             pdf_of[p.unified_id] = pdf
         all_products += r["products"]
         per_pdf[os.path.basename(pdf)] = {"status": r["status"], "profile": r["profile"], "images": r["images"],
-                                          "records": len(r["products"]), "join": r["join"]}
+                                          "records": len(r["products"]), "join": r["join"],
+                                          "page_scope": r["page_scope"]}
     sku_report = apply_skus_to_products(all_products)          # one dataset-wide pass: collisions across the whole drive
     crosswalk = [{"unified_id": p.unified_id, "product_id": (product_id_fn(pdf_of[p.unified_id], p.image_index)
                                                              if product_id_fn else None),
