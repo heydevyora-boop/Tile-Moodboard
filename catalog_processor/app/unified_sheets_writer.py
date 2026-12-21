@@ -28,7 +28,69 @@ from app.unified_staging_adapter import (DEFAULT_DELAY, DEFAULT_RETRIES, LiveWri
 from app.unified_staging_writer import assert_target_isolated
 
 __all__ = ["UnifiedSheetsWriter", "SheetsApiClient", "ensure_unified_tab", "check_worksheet",
-           "refuse_unapproved_google_client"]
+           "refuse_unapproved_google_client", "SpreadsheetConfigError", "SpreadsheetCreationForbidden",
+           "resolve_spreadsheet_id", "mask_id", "forbid_spreadsheet_creation", "ENV_SPREADSHEET_ID"]
+
+# The ONE spreadsheet this project writes to is the existing production spreadsheet, identified by the variable the
+# legacy MASTER writer already reads (main_step6_complete.GOOGLE_SHEET_ID). UNIFIED_PRODUCT_MASTER is a TAB inside it.
+ENV_SPREADSHEET_ID = "GOOGLE_SHEET_ID"
+
+
+class SpreadsheetConfigError(RuntimeError):
+    """The existing spreadsheet cannot be identified. Nothing is written and NO replacement spreadsheet is created."""
+
+
+class SpreadsheetCreationForbidden(RuntimeError):
+    """Creating a Google Spreadsheet file is never allowed here: the only structural change is one new TAB."""
+
+
+def mask_id(spreadsheet_id: str) -> str:
+    sid = str(spreadsheet_id or "")
+    return sid if len(sid) <= 8 else f"{sid[:4]}...{sid[-4:]}"
+
+
+def resolve_spreadsheet_id(env: Optional[Mapping[str, str]] = None, explicit: Optional[str] = None) -> str:
+    """The existing spreadsheet id: ``explicit`` (already read from the legacy module) or ``GOOGLE_SHEET_ID``.
+    Strict: a worksheet/tab title is not an id, and an empty value is a configuration error -- never a new file."""
+    import os as _os
+    env = _os.environ if env is None else env
+    sid = (explicit or env.get(ENV_SPREADSHEET_ID) or "").strip()
+    if not sid:
+        raise SpreadsheetConfigError(
+            f"{ENV_SPREADSHEET_ID} is not set: the existing Google Spreadsheet cannot be identified. "
+            "No spreadsheet will be created and nothing will be written.")
+    tab = (env.get("UNIFIED_PRODUCT_MASTER_WORKSHEET") or UPM_TAB_NAME).strip()
+    if any(c.isspace() for c in sid) or sid.upper() == tab.upper() or sid.upper() == UPM_TAB_NAME:
+        raise SpreadsheetConfigError(
+            f"{ENV_SPREADSHEET_ID} must be the existing spreadsheet ID (not a tab/worksheet name such as {tab!r}).")
+    return sid
+
+
+class _SpreadsheetsGuard:
+    def __init__(self, inner: Any):
+        self._inner = inner
+
+    def create(self, *args: Any, **kwargs: Any):
+        raise SpreadsheetCreationForbidden("spreadsheets().create is forbidden: use the existing spreadsheet and add a TAB")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _NoCreateService:
+    def __init__(self, service: Any):
+        self._service = service
+
+    def spreadsheets(self) -> Any:
+        return _SpreadsheetsGuard(self._service.spreadsheets())
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._service, name)
+
+
+def forbid_spreadsheet_creation(service: Any) -> Any:
+    """Proxy whose ``spreadsheets().create`` raises. Every other call is delegated unchanged."""
+    return service if isinstance(service, _NoCreateService) else _NoCreateService(service)
 
 
 def _col_letter(n: int) -> str:
@@ -71,7 +133,7 @@ class SheetsApiClient:
         return cls(get_sheets_service(), spreadsheet_id, tab)
 
     def _values(self):
-        return self.service.spreadsheets().values()
+        return forbid_spreadsheet_creation(self.service).spreadsheets().values()
 
     def _rng(self, a1: str) -> str:
         return f"'{self.tab}'!{a1}"
@@ -148,6 +210,7 @@ def ensure_unified_tab(service: Any, spreadsheet_id: str, *, tab: Optional[str] 
     name = _checked_tab(tab)
     if create:      # decide BEFORE any call: a real Google service needs explicit approval even to read-then-create
         refuse_unapproved_google_client(type("Probe", (), {"service": service})(), allow_live_google)
+    service = forbid_spreadsheet_creation(service)      # after the live-client check above (it inspects the real type)
     titles = _sheet_titles(service, spreadsheet_id)
     exists = name in titles
     plan = {"tab": name, "exists": exists, "action": "none" if exists else "create", "created": False,

@@ -41,19 +41,26 @@ class FakeGoogleService:
     def __init__(self, tabs=None):
         self.tabs = {k: [list(r) for r in v] for k, v in (tabs or {}).items()}
         self.calls = []
+        self.ids = set()           # every spreadsheetId any call addressed (must be ONE: the existing spreadsheet)
         self.fail_once = []        # list of (op, exception, landed)
 
     # --- spreadsheets()
     def spreadsheets(self):
         return self
 
+    def create(self, body=None, **kw):
+        self.calls.append(("SPREADSHEET_CREATE", body))     # must never be reached
+        return _Exec(lambda: {"spreadsheetId": "NEW-SPREADSHEET"})
+
     def get(self, spreadsheetId=None, fields=None, **kw):
+        self.ids.add(spreadsheetId)
         self.calls.append(("sheets.get", spreadsheetId))
         return _Exec(lambda: {"sheets": [{"properties": {"title": t, "sheetId": i, "index": i,
                                                           "gridProperties": {"rowCount": 1000, "columnCount": 60}}}
                                          for i, t in enumerate(self.tabs)]})
 
     def batchUpdate(self, spreadsheetId=None, body=None):
+        self.ids.add(spreadsheetId)
         self.calls.append(("batchUpdate", body))
 
         def run():
@@ -84,6 +91,7 @@ class _Values:
 
     def get(self, spreadsheetId=None, range=None, **kw):
         tab, a1 = _tab_and_range(range)
+        self.svc.ids.add(spreadsheetId)
         self.svc.calls.append(("values.get", tab, a1))
 
         def run():
@@ -100,6 +108,7 @@ class _Values:
         return _Exec(run)
 
     def batchUpdate(self, spreadsheetId=None, body=None, **kw):
+        self.svc.ids.add(spreadsheetId)
         self.svc.calls.append(("values.batchUpdate", [d["range"] for d in body["data"]]))
         exc, landed = self._maybe_fail("batchUpdate")
 
@@ -129,6 +138,7 @@ class _Values:
 
     def update(self, spreadsheetId=None, range=None, valueInputOption=None, body=None, **kw):
         tab, a1 = _tab_and_range(range)
+        self.svc.ids.add(spreadsheetId)
         self.svc.calls.append(("values.update", tab, a1))
 
         def run():
@@ -142,6 +152,7 @@ class _Values:
 
     def append(self, spreadsheetId=None, range=None, valueInputOption=None, insertDataOption=None, body=None, **kw):
         tab, a1 = _tab_and_range(range)
+        self.svc.ids.add(spreadsheetId)
         self.svc.calls.append(("values.append", tab, a1, len(body["values"])))
         exc, landed = self._maybe_fail("append")
 

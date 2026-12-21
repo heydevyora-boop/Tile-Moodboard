@@ -26,7 +26,9 @@ from app.unified_backend_resync import resync_backend
 from app.unified_drive_handoff import DriveResult, DriveResultCollector, index_master_rows, resolve_drive_result
 from app.unified_master_enrichment import MASTER_TAB, MasterEnricher
 from app.unified_product_master import WorksheetNameError, resolve_worksheet_name
-from app.unified_sheets_writer import SheetsApiClient, UnifiedSheetsWriter, check_worksheet, ensure_unified_tab
+from app.unified_sheets_writer import (ENV_SPREADSHEET_ID, SheetsApiClient, SpreadsheetConfigError, UnifiedSheetsWriter,
+                                       check_worksheet, ensure_unified_tab, forbid_spreadsheet_creation, mask_id,
+                                       resolve_spreadsheet_id)
 
 
 def _stage(report: Dict[str, Any], name: str, fn: Callable[[], Any]) -> Any:
@@ -64,6 +66,16 @@ def publish_unified(products: Sequence[Any], product_ids: Mapping[str, str], *, 
         rep["worksheet"] = {"error": str(exc)}
         return rep                                   # a bad worksheet name must stop every Sheets write
     rep["worksheet"] = worksheet
+    rep["spreadsheet"] = {"source": ENV_SPREADSHEET_ID + " (same id the existing MASTER writer uses)",
+                          "id": mask_id(spreadsheet_id or ""), "tab_only": True, "creates_spreadsheet": False}
+    if not dry_run:                                 # live: the existing spreadsheet MUST be identifiable, else stop
+        try:
+            spreadsheet_id = resolve_spreadsheet_id(env, spreadsheet_id)
+            rep["spreadsheet"]["id"] = mask_id(spreadsheet_id)
+        except SpreadsheetConfigError as exc:
+            rep["configuration_error"] = str(exc)
+            rep["live_writes"] = False
+            return rep                              # no client built, no Sheets/backend write, no replacement spreadsheet
     items = [(product_ids.get(p.unified_id), (brand_by_uid or {}).get(p.unified_id, ""), p) for p in products]
 
     if dry_run or not spreadsheet_id or service_factory is None:
@@ -83,6 +95,7 @@ def publish_unified(products: Sequence[Any], product_ids: Mapping[str, str], *, 
     except Exception as exc:  # noqa: BLE001
         rep["auth"] = {"error": f"{type(exc).__name__}: {exc}"}
         return rep
+    service = forbid_spreadsheet_creation(service)   # the only structural change allowed is ONE new tab
     rep["live_writes"] = True
 
     master_index = _stage(rep, "master_readback", lambda: _readback(service, spreadsheet_id))
