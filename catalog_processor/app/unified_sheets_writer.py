@@ -1,0 +1,310 @@
+"""Writer for the dedicated ``UNIFIED_PRODUCT_MASTER`` tab (LOCAL; mock/injected clients only in this phase).
+
+* Reuses the existing Google architecture: the optional real client wraps ``app.google_services.get_sheets_service()``
+  (same auth, same ``spreadsheets().values()`` calls and ``A1`` append anchor as ``append_unique_row``). No second
+  auth path, no new Google library, and nothing in this module calls Google unless a caller injects a real service
+  AND passes ``allow_live_google=True`` (nothing does today).
+* Only the ``UNIFIED_PRODUCT_MASTER`` tab can be addressed. The client refuses every protected tab name (MASTER, BRANDS,
+  CATALOGS, ...), and tab creation is a single ``addSheet`` request that is only issued on explicit request.
+* Identity of a row = ``Unified ID`` (Product ID and SKU are separate columns, never keys). Idempotent upsert:
+  insert if absent, update in place if the image/metadata changed, skip if identical (the timestamp is ignored for
+  that comparison). A tab that already holds duplicate Unified IDs, or whose header differs from the schema, is
+  refused rather than "repaired".
+* Every record passes ``assert_metadata_authority`` + ``validate_row`` BEFORE it can reach the client; a rejected
+  record is reported with its reasons and never written.
+* Retries reuse the existing bounded helper (``app.google_retry.call_with_retry``) through the staging adapter's
+  ``run_bounded``; permanent errors are never retried and appends re-check the sheet so a retry cannot double-write.
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+
+from app.unified_drive_handoff import DriveResult
+from app.unified_product_master import (AuthorityError, IDX, PROTECTED_TABS, UPM_COLUMNS, UPM_TAB_NAME, build_row,
+                                        comparable, now_utc, resolve_worksheet_name, validate_row)
+from app.unified_record import UnifiedProduct
+from app.unified_staging_adapter import (DEFAULT_DELAY, DEFAULT_RETRIES, LiveWritesRefused, PermanentStagingError,
+                                         SchemaError, StagingError, run_bounded)
+from app.unified_staging_writer import assert_target_isolated
+
+__all__ = ["UnifiedSheetsWriter", "SheetsApiClient", "ensure_unified_tab", "check_worksheet",
+           "refuse_unapproved_google_client"]
+
+
+def _col_letter(n: int) -> str:
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+LAST_COL = _col_letter(len(UPM_COLUMNS))
+
+
+def refuse_unapproved_google_client(client: Any, allow_live_google: bool) -> None:
+    mod = type(client).__module__ or ""
+    inner = type(getattr(client, "service", None)).__module__ or ""
+    if (mod.startswith(("googleapiclient", "google.", "gspread")) or inner.startswith(("googleapiclient", "google."))) \
+            and not allow_live_google:
+        raise LiveWritesRefused("a real Google client was injected without allow_live_google=True (refused)")
+
+
+class SheetsApiClient:
+    """Client protocol (get_header / set_header / get_rows / append_row(s) / update_row) over a Google-API-shaped
+    ``service``. In tests the service is a fake; in a later approved phase it is
+    ``app.google_services.get_sheets_service()`` -- see ``from_existing_auth``. Bound to ONE tab."""
+
+    def __init__(self, service: Any, spreadsheet_id: str, tab: Optional[str] = None):
+        tab = tab or UPM_TAB_NAME
+        if tab.upper() in {t.upper() for t in PROTECTED_TABS}:
+            raise PermanentStagingError(f"tab {tab!r} is a protected tab and is not writable by this client")
+        if not spreadsheet_id:
+            raise PermanentStagingError("spreadsheet id is required")
+        self.service, self.spreadsheet_id, self.tab = service, spreadsheet_id, tab
+
+    @classmethod
+    def from_existing_auth(cls, spreadsheet_id: str, tab: Optional[str] = None) -> "SheetsApiClient":
+        """Reuse the existing authentication/service factory (the ONLY Google auth path). Called by the hook only
+        when UNIFIED_METADATA_ENABLED=true AND UNIFIED_METADATA_DRY_RUN=false."""
+        from app.google_services import get_sheets_service      # lazy: importing this module needs no Google libs
+        return cls(get_sheets_service(), spreadsheet_id, tab)
+
+    def _values(self):
+        return self.service.spreadsheets().values()
+
+    def _rng(self, a1: str) -> str:
+        return f"'{self.tab}'!{a1}"
+
+    def get_header(self) -> Optional[List[Any]]:
+        got = self._values().get(spreadsheetId=self.spreadsheet_id, range=self._rng(f"A1:{LAST_COL}1")).execute()
+        rows = got.get("values", [])
+        return list(rows[0]) if rows and rows[0] else None
+
+    def set_header(self, cols: Sequence[str]) -> None:
+        self._values().update(spreadsheetId=self.spreadsheet_id, range=self._rng("A1"), valueInputOption="RAW",
+                              body={"values": [list(cols)]}).execute()
+
+    def get_rows(self) -> List[List[Any]]:
+        got = self._values().get(spreadsheetId=self.spreadsheet_id, range=self._rng(f"A2:{LAST_COL}")).execute()
+        return [list(r) for r in got.get("values", [])]
+
+    def append_rows(self, rows: Sequence[Sequence[Any]]) -> None:
+        # same anchor/options as app.google_services.append_unique_row (A1 + INSERT_ROWS), one call for the batch
+        self._values().append(spreadsheetId=self.spreadsheet_id, range=self._rng("A1"), valueInputOption="RAW",
+                              insertDataOption="INSERT_ROWS", body={"values": [list(r) for r in rows]}).execute()
+
+    def append_row(self, row: Sequence[Any]) -> None:
+        self.append_rows([row])
+
+    def update_row(self, row_number: int, row: Sequence[Any]) -> None:
+        if row_number < 2:
+            raise PermanentStagingError("row 1 is the header and is never overwritten")
+        self._values().update(spreadsheetId=self.spreadsheet_id, range=self._rng(f"A{row_number}"),
+                              valueInputOption="RAW", body={"values": [list(row)]}).execute()
+
+
+def _checked_tab(tab: Optional[str]) -> str:
+    name = tab or UPM_TAB_NAME
+    if name.upper() in {t.upper() for t in PROTECTED_TABS}:
+        raise PermanentStagingError(f"tab {name!r} is protected and can never be created or written by this module")
+    return name
+
+
+def _sheet_titles(service: Any, spreadsheet_id: str) -> set:
+    try:
+        from app.google_services import get_existing_sheet_titles   # reuse the existing helper when available
+        return set(get_existing_sheet_titles(service, spreadsheet_id))
+    except ImportError:                                   # google libs not installed (unit-test venv): same call shape
+        meta = service.spreadsheets().get(spreadsheetId=spreadsheet_id, fields="sheets(properties(title))").execute()
+        return {s["properties"]["title"] for s in meta.get("sheets", [])}
+
+
+def check_worksheet(service: Any, spreadsheet_id: str, tab: Optional[str] = None) -> Dict[str, Any]:
+    """Read-only schema check of the target worksheet: missing | empty | ok | incompatible (never writes)."""
+    name = _checked_tab(tab)
+    titles = _sheet_titles(service, spreadsheet_id)
+    if name not in titles:
+        return {"tab": name, "state": "missing", "header": None}
+    header = SheetsApiClient(service, spreadsheet_id, name).get_header()
+    if not header:
+        return {"tab": name, "state": "empty", "header": None}
+    if list(header) == UPM_COLUMNS:
+        return {"tab": name, "state": "ok", "header": list(header)}
+    extra = [c for c in header if c not in UPM_COLUMNS]
+    absent = [c for c in UPM_COLUMNS if c not in header]
+    return {"tab": name, "state": "incompatible", "header": list(header),
+            "unexpected_columns": extra[:10], "missing_columns": absent[:10],
+            "same_columns_different_order": sorted(header) == sorted(UPM_COLUMNS)}
+
+
+def ensure_unified_tab(service: Any, spreadsheet_id: str, *, tab: Optional[str] = None, create: bool = False,
+                       allow_live_google: bool = False) -> Dict[str, Any]:
+    """Plan (and, only with create=True) perform creation of the ONE new tab.
+
+    Default is a pure check. Creation issues exactly one ``addSheet`` request for the configured worksheet at the
+    schema's width; no existing tab is renamed, cleared, resized or deleted. An existing tab is never recreated, and
+    an existing tab with an incompatible header is reported (never repaired, never written)."""
+    name = _checked_tab(tab)
+    if create:      # decide BEFORE any call: a real Google service needs explicit approval even to read-then-create
+        refuse_unapproved_google_client(type("Probe", (), {"service": service})(), allow_live_google)
+    titles = _sheet_titles(service, spreadsheet_id)
+    exists = name in titles
+    plan = {"tab": name, "exists": exists, "action": "none" if exists else "create", "created": False,
+            "existing_tabs_untouched": sorted(titles - {name})}
+    if exists:
+        chk = check_worksheet(service, spreadsheet_id, name)
+        plan["schema"] = chk["state"]
+        if chk["state"] == "incompatible":
+            plan["schema_detail"] = {k: chk[k] for k in ("unexpected_columns", "missing_columns",
+                                                         "same_columns_different_order")}
+        return plan
+    if not create:
+        return plan
+    service.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": [{"addSheet": {"properties": {
+        "title": name, "gridProperties": {"rowCount": 1000, "columnCount": len(UPM_COLUMNS)}}}}]}).execute()
+    plan["created"] = True
+    plan["schema"] = "empty"
+    return plan
+
+
+_DRIVE_COLS = ("Drive Link", "Drive Link Status", "Drive File ID")
+
+
+def preserve_drive_link(existing: Sequence[Any], new: Sequence[Any]) -> List[Any]:
+    """A re-run skips already-uploaded tiles (the legacy pipeline's own idempotency), so it has NO new Drive result for
+    them. When the new row carries no Drive link but the existing row for the SAME image bytes does, keep the existing
+    Drive data instead of blanking a good URL. A different image hash never inherits an old link."""
+    out = list(new)
+    ex = list(existing) + [""] * (len(UPM_COLUMNS) - len(existing))
+    new_linked = bool(str(new[IDX["Drive Link"]]).strip())
+    ex_linked = bool(str(ex[IDX["Drive Link"]]).strip())
+    if not new_linked and ex_linked and str(ex[IDX["Image SHA256"]]) == str(new[IDX["Image SHA256"]]):
+        for c in _DRIVE_COLS:
+            out[IDX[c]] = ex[IDX[c]]
+    return out
+
+
+class UnifiedSheetsWriter:
+    def __init__(self, client: Any = None, *, dry_run: bool = True, spreadsheet_id: Optional[str] = None,
+                 production_ids: Iterable[Optional[str]] = (), allow_live_google: bool = False,
+                 retries: int = DEFAULT_RETRIES, delay: float = DEFAULT_DELAY):
+        self.client, self.dry_run = client, bool(dry_run)
+        self.retries, self.delay = retries, delay
+        if not self.dry_run:
+            if client is None:
+                raise LiveWritesRefused("live mode needs a client")
+            refuse_unapproved_google_client(client, allow_live_google)
+            assert_target_isolated(spreadsheet_id, production_ids)
+
+    # ------------------------------------------------------------ preparation (pure)
+    def prepare(self, products: Sequence[Any], *, product_ids: Optional[Mapping[str, str]] = None,
+                drive_results: Optional[Mapping[str, DriveResult]] = None, extracted_at: Optional[str] = None):
+        """-> ([(unified_id, row)], rejected). Authority + validation gate; one row per Unified ID per batch."""
+        stamp = extracted_at or now_utc()
+        rejected: List[Dict[str, Any]] = []
+        first: Dict[str, List[Any]] = {}
+        poisoned = set()
+        for rec in products:
+            uid = str(getattr(rec, "unified_id", "?"))
+            try:
+                row = build_row(rec, product_id=(product_ids or {}).get(uid), drive=(drive_results or {}).get(uid),
+                                extracted_at=stamp)
+            except AuthorityError as e:
+                rejected.append({"unified_id": uid, "reasons": [f"not engine metadata: {e}"]})
+                poisoned.add(uid)
+                continue
+            problems = validate_row(row)
+            if problems:
+                rejected.append({"unified_id": uid, "reasons": problems})
+                poisoned.add(uid)
+                continue
+            if uid in first and comparable(first[uid]) != comparable(row):
+                rejected.append({"unified_id": uid, "reasons": ["duplicate Unified ID with different content in one batch"]})
+                poisoned.add(uid)
+            first.setdefault(uid, row)
+        return [(u, r) for u, r in first.items() if u not in poisoned], rejected
+
+    # ------------------------------------------------------------ write
+    def _index(self):
+        rows = run_bounded(self.client.get_rows, retries=self.retries, delay=self.delay)
+        idx: Dict[str, int] = {}
+        for n, r in enumerate(rows, start=2):
+            uid = str(r[IDX["Unified ID"]]).strip() if len(r) > IDX["Unified ID"] else ""
+            if not uid:
+                continue
+            if uid in idx:
+                raise SchemaError(f"{UPM_TAB_NAME} already holds duplicate Unified ID {uid!r}: refusing to write")
+            idx[uid] = n
+        return idx, rows
+
+    def upsert(self, products: Sequence[Any], *, product_ids: Optional[Mapping[str, str]] = None,
+               drive_results: Optional[Mapping[str, DriveResult]] = None, extracted_at: Optional[str] = None) -> Dict[str, Any]:
+        valid, rejected = self.prepare(products, product_ids=product_ids, drive_results=drive_results,
+                                       extracted_at=extracted_at)
+        rep: Dict[str, Any] = {"dry_run": self.dry_run, "tab": UPM_TAB_NAME, "submitted": len(products),
+                               "inserted": 0, "updated": 0, "unchanged": 0, "rejected": rejected, "errors": [],
+                               "planned": []}
+        if self.client is None:
+            for uid, _ in valid:
+                rep["inserted"] += 1
+                rep["planned"].append({"unified_id": uid, "action": "insert"})
+            return rep
+        header = run_bounded(self.client.get_header, retries=self.retries, delay=self.delay)
+        if header and list(header) != UPM_COLUMNS:
+            raise SchemaError("tab header does not match UPM_COLUMNS (refusing to write)")
+        idx, existing = self._index()
+        if not header and not self.dry_run and valid:
+            run_bounded(self.client.set_header, UPM_COLUMNS, retries=self.retries, delay=self.delay)
+        to_append: List[Any] = []
+        for uid, row in valid:
+            if uid in idx:
+                row = preserve_drive_link(existing[idx[uid] - 2], row)
+                same = comparable(existing[idx[uid] - 2]) == comparable(row)
+                action = "unchanged" if same else "update"
+            else:
+                action = "insert"
+            if action == "unchanged":
+                rep["unchanged"] += 1
+                continue
+            rep["planned"].append({"unified_id": uid, "action": action})
+            if self.dry_run:
+                rep["inserted" if action == "insert" else "updated"] += 1
+                continue
+            if action == "update":
+                try:
+                    run_bounded(self.client.update_row, idx[uid], row, retries=self.retries, delay=self.delay)
+                    rep["updated"] += 1
+                except StagingError as e:
+                    rep["errors"].append({"unified_id": uid, "error": str(e), "kind": type(e).__name__})
+            else:
+                to_append.append((uid, row))
+        if to_append:
+            self._append_batch(to_append, rep)
+        return rep
+
+    def _append_batch(self, items: List[Any], rep: Dict[str, Any]) -> None:
+        """Append new rows; a retry first re-reads the tab so rows an uncertain earlier attempt wrote are not duplicated."""
+        state = {"n": 0, "wrote": set()}
+
+        def op():
+            state["n"] += 1
+            todo = items
+            if state["n"] > 1:
+                present = {str(r[IDX["Unified ID"]]).strip() for r in self.client.get_rows()
+                           if len(r) > IDX["Unified ID"]}
+                todo = [(u, r) for u, r in items if u not in present]
+            if not todo:
+                return "already_written"
+            if hasattr(self.client, "append_rows"):
+                self.client.append_rows([r for _, r in todo])
+            else:
+                for _, r in todo:
+                    self.client.append_row(r)
+            return "written"
+        try:
+            run_bounded(op, retries=self.retries, delay=self.delay)
+            rep["inserted"] += len(items)
+        except StagingError as e:
+            for uid, _ in items:
+                rep["errors"].append({"unified_id": uid, "error": str(e), "kind": type(e).__name__})

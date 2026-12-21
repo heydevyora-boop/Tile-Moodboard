@@ -1,0 +1,244 @@
+"""UNIFIED_PRODUCT_MASTER schema, row builder and validation gate (LOCAL, pure, no Google imports).
+
+SINGLE SOURCE OF TRUTH
+----------------------
+Existing image extractor  -> owns IMAGES only (file, size, hash, page position, Drive upload).
+Unified Metadata Engine   -> owns ALL product text. Every text column below is read from a ``UnifiedProduct``
+                             (the engine's record). The builder has NO parameter through which legacy
+                             extractor / legacy MASTER text could enter: legacy data may only supply
+                             identifiers (Product ID) and the Drive upload result (file id, URL).
+Missing/uncertain metadata is written blank / ``needs_review`` with a reason. It is never filled from a legacy
+source, never autocorrected, never invented, and a SKU exists only when the approved SKU rules produced one.
+
+The first 31 columns are UNIFIED_STAGING_COLUMNS in their existing order (no silent field loss); new columns are
+appended after them so every earlier column keeps its position. Product ID, Unified ID and SKU stay separate.
+Reserved columns (Colour, Texture, Surface Type, Pattern / Design, Other Printed Attributes) are filled only if the
+engine's record carries that attribute; today it does not, so they are blank -- never inferred.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Sequence
+
+from app.unified_drive_handoff import DriveResult, LINKED_STATUSES, file_id_from_url
+from app.unified_record import UNIFIED_STAGING_COLUMNS, UnifiedProduct
+
+UPM_TAB_NAME = "UNIFIED_PRODUCT_MASTER"          # default worksheet name
+ENV_WORKSHEET = "UNIFIED_PRODUCT_MASTER_WORKSHEET"  # override WITHOUT a code change
+UPM_SCHEMA_VERSION = "UPM-v1"
+
+#: Tabs the new writer must never touch (existing production tabs + the staging tab).
+PROTECTED_TABS = frozenset({"BRANDS", "CATALOGS", "MASTER", "SANITARY", "FAUCETS", "BASINS", "WC", "FLUSH_PLATES",
+                            "SETTINGS", "UNIFIED_STAGING"})
+
+NEW_COLUMNS = [
+    "Product ID", "Drive File ID", "Image Format", "Image Width", "Image Height",
+    "Bbox Recovered", "Needs Review", "Review Reason",
+    "Original Printed Dimensions", "Normalized Dimensions", "Length", "Width", "Measurement Unit",
+    "Colour", "Texture", "Surface Type", "Pattern / Design", "Other Printed Attributes",
+    "Metadata Status", "Field Status", "Metadata Source", "Source Reference",
+    "Extraction Timestamp", "Schema Version",
+]
+UPM_COLUMNS: List[str] = list(UNIFIED_STAGING_COLUMNS) + NEW_COLUMNS
+IDX: Dict[str, int] = {c: i for i, c in enumerate(UPM_COLUMNS)}
+assert len(UPM_COLUMNS) == len(set(UPM_COLUMNS)) == 55
+
+#: Excluded when deciding whether an existing row differs (a re-run must not rewrite unchanged rows).
+VOLATILE_COLUMNS = ("Extraction Timestamp",)
+
+#: The only metadata methods the engine produces (app.product_name_schema). Anything else is not engine output.
+ENGINE_METHODS = {"Text", "OCR", "Gemini", "None", "", None}
+METADATA_SOURCE = "unified_metadata_engine"
+
+#: text fields whose per-field status is reported
+FIELD_ATTRS = (("product_name", "product_name"), ("series", "series_name"), ("colour_variant", "colour_variant"),
+               ("brand", "brand"), ("collection", "collection"), ("size", "size"), ("thickness", "thickness"),
+               ("finish", "finish"))
+
+ST_VERIFIED, ST_REVIEW, ST_MISSING = "verified", "needs_review", "missing"
+ST_REJECTED, ST_NO_META = "rejected_association", "no_metadata"
+
+_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[xX\u00d7]\s*(\d+(?:\.\d+)?)\s*(mm|cm)?\s*$", re.I)
+_SHA = re.compile(r"^[0-9a-f]{64}$")
+_SKU = re.compile(r"^[A-Z0-9]+(-[A-Z0-9]+){4,5}$")
+
+
+class WorksheetNameError(ValueError):
+    """The configured worksheet name is unusable or would point at an existing production tab."""
+
+
+_BAD_TITLE_CHARS = re.compile(r"[\[\]*?:/\\'\"!]")
+
+
+def resolve_worksheet_name(env: Optional[Dict[str, str]] = None) -> str:
+    """Worksheet for the new master data: ``UNIFIED_PRODUCT_MASTER_WORKSHEET`` or the default.
+
+    Refuses (never silently falls back) a blank-after-strip override, an invalid Google tab title, and any name equal
+    to an existing production/staging tab -- the writer must never be pointed at MASTER or friends by configuration."""
+    import os
+    source = os.environ if env is None else env
+    raw = source.get(ENV_WORKSHEET)
+    name = UPM_TAB_NAME if raw is None or str(raw).strip() == "" else str(raw).strip()
+    if len(name) > 100 or _BAD_TITLE_CHARS.search(name):
+        raise WorksheetNameError(f"invalid worksheet name {name!r}")
+    if name.upper() in {t.upper() for t in PROTECTED_TABS}:
+        raise WorksheetNameError(f"worksheet name {name!r} is a protected existing tab")
+    return name
+
+
+class AuthorityError(TypeError):
+    """Something other than the Unified Metadata Engine's record tried to supply product text."""
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_dimensions(size: Optional[str]) -> Dict[str, str]:
+    """Printed size -> normalized dims / length / width / unit. Only what the printed text states.
+
+    * Normalized: ``<a>X<b>`` in printed order (same shape as the SKU size segment).
+    * Length = the larger number, Width = the smaller (geometric, orientation is not inferred).
+    * Unit only when printed (mm / cm); a bare ``800x1600`` has NO unit recorded.
+    Anything not a plain pair -> all blank (the original printed text is kept in its own column)."""
+    m = _SIZE.match(size or "")
+    if not m:
+        return {"normalized": "", "length": "", "width": "", "unit": ""}
+    a, b = m.group(1), m.group(2)
+    num = lambda s: f"{float(s):g}"
+    hi, lo = (a, b) if float(a) >= float(b) else (b, a)
+    return {"normalized": f"{num(a)}X{num(b)}", "length": num(hi), "width": num(lo),
+            "unit": (m.group(3) or "").lower()}
+
+
+def assert_metadata_authority(record: Any) -> UnifiedProduct:
+    """Only the Unified Metadata Engine's record may feed text columns."""
+    if not isinstance(record, UnifiedProduct):
+        raise AuthorityError(f"product text must come from the Unified Metadata Engine record; got {type(record).__name__}")
+    if record.method not in ENGINE_METHODS:
+        raise AuthorityError(f"metadata method {record.method!r} is not a Unified Metadata Engine method")
+    return record
+
+
+def field_statuses(p: UnifiedProduct) -> Dict[str, str]:
+    present = ST_VERIFIED if p.verification_status == "verified" else ST_REVIEW
+    return {name: (present if (getattr(p, attr) or "").strip() else ST_MISSING) for name, attr in FIELD_ATTRS}
+
+
+def metadata_status(p: UnifiedProduct) -> str:
+    if p.record_type != "tile":
+        return ST_NO_META
+    if "association_conflict" in p.flags:
+        return ST_REJECTED
+    if not (p.product_name or "").strip():
+        return ST_MISSING
+    return ST_VERIFIED if p.verification_status == "verified" else ST_REVIEW
+
+
+def review_reason(p: UnifiedProduct, status: str) -> str:
+    if status == ST_VERIFIED and not p.flags:
+        return ""
+    parts: List[str] = []
+    if status != ST_VERIFIED:
+        parts.append(f"status={status}")
+    parts += [f"flag:{f}" for f in p.flags]
+    if p.missing_fields:
+        parts.append("missing:" + ",".join(p.missing_fields))
+    parts += [f"sku:{i}" for i in p.sku_issues]
+    if p.notes:
+        parts.append(f"note:{p.notes}")
+    return "; ".join(parts)
+
+
+def _image_format(name: str) -> str:
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    return {"jpg": "jpeg"}.get(ext, ext)
+
+
+def build_row(product: Any, *, product_id: Optional[str] = None, drive: Optional[DriveResult] = None,
+              extracted_at: Optional[str] = None) -> List[Any]:
+    """One UNIFIED_PRODUCT_MASTER row. Text from the engine record only; ``product_id`` and ``drive`` are
+    identifiers / image-side data, never product text."""
+    p = assert_metadata_authority(product)
+    status = metadata_status(p)
+    fs = field_statuses(p)
+    dims = parse_dimensions(p.size)
+    linked = bool(drive and drive.status in LINKED_STATUSES and drive.url)
+    base = p.to_staging_row()
+    base[IDX["Drive Link"]] = drive.url if linked else ""
+    base[IDX["Drive Link Status"]] = (drive.status if drive else p.drive_link_status)
+    extra: Dict[str, Any] = {
+        "Product ID": product_id or "",
+        "Drive File ID": (drive.file_id or file_id_from_url(drive.url)) if linked else "",
+        "Image Format": _image_format(p.image_file), "Image Width": p.image_width or "",
+        "Image Height": p.image_height or "",
+        "Bbox Recovered": "TRUE" if "bbox_recovered_by_pixel_match" in p.flags else "FALSE",
+        "Needs Review": "FALSE" if status == ST_VERIFIED else "TRUE",
+        "Review Reason": review_reason(p, status),
+        "Original Printed Dimensions": (p.size or ""), "Normalized Dimensions": dims["normalized"],
+        "Length": dims["length"], "Width": dims["width"], "Measurement Unit": dims["unit"],
+        # reserved attributes: only if the ENGINE record carries them (it does not today)
+        "Colour": getattr(p, "colour", None) or "", "Texture": getattr(p, "texture", None) or "",
+        "Surface Type": getattr(p, "surface_type", None) or "", "Pattern / Design": getattr(p, "pattern", None) or "",
+        "Other Printed Attributes": getattr(p, "other_attributes", None) or "",
+        "Metadata Status": status, "Field Status": "; ".join(f"{k}={v}" for k, v in fs.items()),
+        "Metadata Source": f"{METADATA_SOURCE}/{p.method}" if p.method not in (None, "", "None") else METADATA_SOURCE,
+        "Source Reference": f"{p.pdf_name} | p{p.original_page} | i{p.image_index} | {p.association_basis}",
+        "Extraction Timestamp": extracted_at or now_utc(), "Schema Version": UPM_SCHEMA_VERSION,
+    }
+    return base + [extra[c] for c in NEW_COLUMNS]
+
+
+def validate_row(row: Sequence[Any]) -> List[str]:
+    """Problems ([] = valid). Nothing here repairs a row: a problem means the row is not written."""
+    if len(row) != len(UPM_COLUMNS):
+        return [f"row has {len(row)} cells, schema has {len(UPM_COLUMNS)}"]
+    t = lambda c: ("" if row[IDX[c]] is None else str(row[IDX[c]]).strip())
+    p: List[str] = []
+    for c in ("Unified ID", "Catalogue", "PDF Name", "Image File", "Verification Status", "SKU Status",
+              "Metadata Status", "Schema Version"):
+        if not t(c):
+            p.append(f"missing mandatory '{c}'")
+    if re.search(r"\s", t("Unified ID")):
+        p.append("Unified ID contains whitespace")
+    if t("Schema Version") and t("Schema Version") != UPM_SCHEMA_VERSION:
+        p.append(f"unexpected Schema Version {t('Schema Version')!r}")
+    for c, lo in (("Original Page", 1), ("Image Index", 0)):
+        v = row[IDX[c]]
+        if isinstance(v, bool) or not (isinstance(v, int) or (isinstance(v, str) and v.strip().lstrip("-").isdigit())):
+            p.append(f"'{c}' is not an integer")
+        elif int(v) < lo:
+            p.append(f"'{c}' must be >= {lo}")
+    if not _SHA.match(t("Image SHA256")):
+        p.append("'Image SHA256' is not a 64-char lowercase hex digest")
+    status = t("Metadata Status")
+    sku, sku_status = t("Product Code / SKU"), t("SKU Status")
+    if sku and not _SKU.match(sku):
+        p.append(f"malformed SKU {sku!r}")
+    if sku and sku_status != "generated":
+        p.append("SKU present but SKU Status is not 'generated'")
+    if sku_status == "generated" and not sku:
+        p.append("SKU Status 'generated' but SKU is blank")
+    if sku and not (t("Product Name") and t("Size") and t("Finish")):
+        p.append("SKU present although a mandatory SKU input (product name / size / finish) is blank")
+    if status == ST_VERIFIED and not t("Product Name"):
+        p.append("Metadata Status 'verified' without a Product Name")
+    if status == ST_VERIFIED and t("Verification Status") != "verified":
+        p.append("Metadata Status 'verified' but the engine's Verification Status is not 'verified'")
+    if status != ST_VERIFIED and t("Needs Review") != "TRUE":
+        p.append("record is not verified but Needs Review is not TRUE")
+    url, fid, link_status = t("Drive Link"), t("Drive File ID"), t("Drive Link Status")
+    if url and not (fid and file_id_from_url(url) == fid):
+        p.append("Drive Link present without a matching Drive File ID")
+    if url and link_status not in LINKED_STATUSES:
+        p.append(f"Drive Link present but Drive Link Status is {link_status!r}")
+    if fid and not url:
+        p.append("Drive File ID present without a Drive Link")
+    return p
+
+
+def comparable(row: Sequence[Any]) -> List[str]:
+    """Row as strings, volatile columns blanked: the basis for 'is this row unchanged?'."""
+    vol = {IDX[c] for c in VOLATILE_COLUMNS}
+    return ["" if (v is None or i in vol) else str(v) for i, v in enumerate(row)]

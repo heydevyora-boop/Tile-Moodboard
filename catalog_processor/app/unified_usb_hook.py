@@ -27,7 +27,9 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from app.unified_drive_handoff import DriveResultCollector
 from app.unified_join import ExtractedImage, join
+from app.unified_publish import publish_unified
 from app.unified_record import UnifiedProduct, catalogue_from_pdf_name
 from app.unified_sku_wiring import apply_skus_to_products
 from app.unified_staging_adapter import StagingSheetsAdapter
@@ -201,7 +203,10 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
                         product_id_fn: Optional[Callable[[str, int], str]] = None,   # (pdf_path, image_index) -> legacy Product ID
                         sheets_client: Any = None, drive_client: Any = None,
                         staging_sheet_id: Optional[str] = None, staging_folder_id: Optional[str] = None,
-                        production_ids: Sequence[Optional[str]] = ()) -> Dict[str, Any]:
+                        production_ids: Sequence[Optional[str]] = (), collector: Optional[DriveResultCollector] = None,
+                        service_factory: Optional[Callable[[], Any]] = None, spreadsheet_id: Optional[str] = None,
+                        backend_sync_fn: Optional[Callable[..., Any]] = None,
+                        brand_fn: Optional[Callable[[str], str]] = None) -> Dict[str, Any]:
     env = os.environ if env is None else env
     dry = dry_run_enabled(env)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -249,23 +254,41 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
     for d, ps in by_dir.items():
         stage_reports.append(stage_records(ps, d, sheets, drive))
     note = None if (dry or live_ok) else "dry_run=false requested but no mock clients injected: stayed dry-run"
-    return {"run_dir": run_dir, "dry_run": not live_ok, "note": note, "records": len(all_products),
+    product_ids = {c["unified_id"]: c["product_id"] for c in crosswalk if c.get("product_id")}
+    brand_by_uid = {u: brand_fn(pdf_of[u]) for u in product_ids} if brand_fn else {}
+    publish = publish_unified(all_products, product_ids, collector=collector, env=env, dry_run=dry,
+                              spreadsheet_id=spreadsheet_id or env.get("GOOGLE_SHEET_ID"), service_factory=service_factory,
+                              backend_sync_fn=backend_sync_fn, brand_by_uid=brand_by_uid)
+    with open(os.path.join(run_dir, "publish_report.json"), "w", encoding="utf-8") as f:
+        json.dump(publish, f, indent=1, default=str)
+    return {"run_dir": run_dir, "dry_run": not live_ok, "note": note, "records": len(all_products), "publish": publish,
             "per_pdf": per_pdf, "sku_report": sku_report, "local_staging": local,
             "staged": [{"sheets": {k: (v if not isinstance(v, list) else len(v)) for k, v in s["sheets"].items()
                                    if k != "planned"}, "drive_counts": s["drive_counts"]} for s in stage_reports],
-            "google_writes": bool(live_ok), "erp_sync": False}
+            "google_writes": bool(live_ok or publish.get("live_writes")),
+            "erp_sync": bool((publish.get("backend_resync") or {}).get("synced"))}
 
 
 def process_drive_with_unified(drive_path, *, legacy: Optional[Callable] = None, env: Optional[Dict[str, str]] = None,
                                find_pdfs: Optional[Callable] = None, output_root: Optional[str] = None,
-                               **kwargs):
+                               listener_module: Any = None, **kwargs):
     """Drop-in replacement for ``main_step6_complete.process_drive`` (used by usb_agent). Flag off = pure delegation."""
     if legacy is None:
         from main_step6_complete import process_drive as legacy      # noqa: N813
+        if listener_module is None:
+            import main_step6_complete as listener_module            # noqa: N813
     if not flag_enabled(env):
         return legacy(drive_path)
     started = time.time() - 2.0
-    result = legacy(drive_path)                               # the ONE extraction run; exceptions propagate unchanged
+    collector = DriveResultCollector()
+    previous = getattr(listener_module, "DRIVE_UPLOAD_LISTENER", None) if listener_module is not None else None
+    if listener_module is not None:
+        listener_module.DRIVE_UPLOAD_LISTENER = collector.record   # the legacy uploader's own result, per tile, this run
+    try:
+        result = legacy(drive_path)                           # the ONE extraction run; exceptions propagate unchanged
+    finally:
+        if listener_module is not None:
+            listener_module.DRIVE_UPLOAD_LISTENER = previous
     try:
         if find_pdfs is None or output_root is None:
             import main_step6_complete as legacy_mod
@@ -274,10 +297,19 @@ def process_drive_with_unified(drive_path, *, legacy: Optional[Callable] = None,
             from pathlib import Path
             kwargs.setdefault("product_id_fn", lambda pdf, idx: legacy_mod.make_product_id(
                 legacy_mod.get_brand_from_pdf(Path(pdf)), legacy_mod.get_catalog_from_pdf(Path(pdf)), idx))
-        report = run_unified_staging(find_pdfs(drive_path), output_root, started, env=env, **kwargs)
+            kwargs.setdefault("brand_fn", lambda pdf: legacy_mod.get_brand_from_pdf(Path(pdf)))
+            kwargs.setdefault("spreadsheet_id", legacy_mod.GOOGLE_SHEET_ID)
+            if not dry_run_enabled(env):                      # live only on an explicit UNIFIED_METADATA_DRY_RUN=false
+                from app.google_services import get_sheets_service       # the existing Google auth path
+                from app.backend_sync import sync_master_product_to_backend
+                kwargs.setdefault("service_factory", get_sheets_service)
+                kwargs.setdefault("backend_sync_fn", sync_master_product_to_backend)
+        report = run_unified_staging(find_pdfs(drive_path), output_root, started, env=env, collector=collector, **kwargs)
         print(f"[unified-metadata] staged {report['records']} record(s) (dry_run={report['dry_run']}) -> "
               f"{report['run_dir']}")
+        pub = report.get("publish") or {}
+        print(f"[unified-metadata] publish worksheet={pub.get('worksheet')} live_writes={pub.get('live_writes')} "
+              f"drive_links={pub.get('drive_links')}")
     except Exception as exc:  # noqa: BLE001 -- never break the production run
         print(f"[unified-metadata] hook failed, legacy result unaffected: {type(exc).__name__}: {exc}")
     return result
-

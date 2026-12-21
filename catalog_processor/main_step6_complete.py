@@ -811,6 +811,11 @@ else:
 # CONFIGURATION
 # ============================================================
 
+# Optional listener for the unified-metadata hook (app/unified_usb_hook.py). When set it is called, best effort, with
+# (product_id, image, uploaded) right after a tile's Drive upload SUCCEEDED -- ``uploaded`` is the uploader's own response
+# (id, webViewLink). None (the default) = no behaviour change at all. It can never fail an upload (see persist_tile).
+DRIVE_UPLOAD_LISTENER = None
+
 OUTPUT_DIR = Path(
     os.getenv("CATALOG_OUTPUT_ROOT")
     or "output"
@@ -5064,6 +5069,12 @@ def process_pdf(
 
         drive_uploaded_count += 1
 
+        if DRIVE_UPLOAD_LISTENER is not None:
+            try:
+                DRIVE_UPLOAD_LISTENER(product_id, image, uploaded)
+            except Exception as listener_exc:  # noqa: BLE001 -- a listener must never fail an upload
+                print(f"[DRIVE UPLOAD] listener error ignored: {listener_exc}")
+
         print(
             f"[DRIVE UPLOAD] success  {image['filename']} -> "
             f"{uploaded.get('id', '?')}"
@@ -5159,10 +5170,14 @@ def process_pdf(
         synced = sync_master_product_to_backend(
             product_code=product_id,
             brand=brand,
-            product_name=image.get("product_name", ""),
+            # CATALOGUE TEXT COMES ONLY FROM THE UNIFIED METADATA ENGINE. The extractor's own text guesses
+            # (image["product_name"], image["size"] from its image classifier) and the catalogue file name used as
+            # a "collection" are NOT catalogue metadata and are never sent. The engine's approved text is synced
+            # afterwards by app/unified_backend_resync.py (same function, same productCode).
+            product_name="",
             image_url=drive_url,
-            size=image.get("size", ""),
-            collection=catalog,
+            size="",
+            collection="",
             image_type=image.get("image_type", ""),
         )
 
