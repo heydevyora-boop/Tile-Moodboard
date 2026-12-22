@@ -222,12 +222,16 @@ class StreamerReconciliation(PerTile):
         recs.append(name_rec(f"c:p{pg + 8:03d}:t1", pg + 8, [100, 0, 190, 90], "Lagos Decor"))
         return {"records": recs}
 
-    def test_reconciliation_reports_the_upload_with_no_row_and_the_product_with_no_image(self):
+    def test_reconciliation_reports_the_printed_product_whose_image_was_never_approved(self):
+        """Every uploaded picture now has a row (tile 2 with an empty name), so nothing is 'without a row'. The catalogue is
+        still INCOMPLETE: a product the catalogue prints ('Lagos Decor') has no approved image."""
         _res, log = self.go()
-        self.assertEqual(len(upm(self.svc)), 2)                                 # tile 1 of each catalogue only; tile 2 held back
+        rows = upm(self.svc)
+        self.assertEqual(len(rows), 4)                                          # both tiles of both catalogues
+        self.assertEqual(sorted(r["Product Name"] for r in rows), ["", "", "ORACLE", "ORACLE"])
         self.assertIn("reconciliation", log)
         self.assertIn("INCOMPLETE", log)
-        self.assertIn("UPLOAD WITHOUT ROW p3 t2.png", log)
+        self.assertNotIn("UPLOAD WITHOUT ROW", log)
         self.assertIn("PRODUCT WITHOUT ROW p11 'Lagos Decor'", log)
         self.assertNotIn("COMPLETE |", log.replace("INCOMPLETE |", ""))
         reports = []
@@ -236,7 +240,7 @@ class StreamerReconciliation(PerTile):
                 reports.append(json.load(open(os.path.join(root, "reconciliation.json"), encoding="utf-8")))
         self.assertEqual(len(reports), 2)
         for rep in reports:
-            self.assertEqual((rep["approved_drive_uploads"], rep["rows_published"], rep["rows_rejected_or_held"]), (2, 1, 1))
+            self.assertEqual((rep["approved_drive_uploads"], rep["rows_published"], rep["rows_rejected_or_held"]), (2, 2, 0))
         for row in upm(self.svc):
             self.assertRegex(row["Extracted At"], IST_RE)
 

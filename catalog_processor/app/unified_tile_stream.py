@@ -168,7 +168,10 @@ class TileStreamer:
                                    profile_collection_hint=p.get("collection"))
             from app.unified_extractor_names import apply_extractor_names
             fill = apply_extractor_names(products, {(page, idx): image}, catalogue_text=cat_name,
-                                         enabled=self.hook.extractor_names_allowed(self.env))
+                                         enabled=self.hook.extractor_names_allowed(self.env),
+                                         # blocked by the page cap means the names were never READ, not that none is printed:
+                                         # that tile waits for UNIFIED_METADATA_ALLOW_FULL instead of taking an empty row
+                                         mark_unnamed=self.hook.rows_without_name_allowed(self.env) and not self.blocked)
             if fill["filled"] and not self._said_extractor_name:
                 self._said_extractor_name = True
                 say(f"[unified-metadata] {os.path.basename(self.pdf)}: Product Name taken from the image extractor's own "

@@ -192,12 +192,16 @@ class PerTile(TwoCatalogueDrive):
         self.assertEqual(self.tile_counts, [])                       # no tile was extracted/uploaded
         self.assertEqual(self.svc.tabs[M.UPM_TAB_NAME], before)      # and the tab was not touched
 
-    def test_a_tile_without_a_printed_name_is_held_back_not_written_and_not_retried(self):
+    def test_a_tile_whose_name_is_not_printed_still_gets_its_row_with_an_empty_name(self):
+        """No catalogue may be invisible in the sheet: the picture is in Drive, so its row is written, with the Product Name
+        column honestly empty and the flag that says nobody could read one."""
         self.names = lambda pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False: {"records": []}
         (_res, log) = self.go()
-        self.assertEqual(len(upm(self.svc)), 0)
-        self.assertEqual(log.count("HELD BACK"), 4)
-        self.assertEqual(log.count("2 held back"), 2)            # per catalogue
+        rows = upm(self.svc)
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            self.assertEqual(str(row["Product Name"]).strip(), "")
+            self.assertIn("product_name_not_printed", str(row["Flags"]))
         self.assertNotIn("Unified rows prepared", log)             # no whole-PDF backfill repeated the same decision
 
     def test_page_cap_guard_still_applies_per_tile_without_allow_full(self):

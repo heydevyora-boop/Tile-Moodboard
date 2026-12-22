@@ -81,6 +81,7 @@ ENGINE_METHODS = {"Text", "OCR", "Gemini", "None", "", None}
 #: asked for the row, with the reading marked as the extractor's (see app/unified_extractor_names.py).
 EXTRACTOR_METHOD = "extractor"
 EXTRACTOR_FLAG = "name_read_by_image_extractor"
+UNNAMED_FLAG = "product_name_not_printed"
 METADATA_SOURCE = "unified_metadata_engine"
 
 #: text fields whose per-field status is reported
@@ -256,8 +257,13 @@ def validate_row(row: Sequence[Any]) -> List[str]:
         return [f"row has {len(row)} cells, schema has {len(UPM_FULL_COLUMNS)}"]
     t = lambda c: ("" if row[FULL_IDX[c]] is None else str(row[FULL_IDX[c]]).strip())
     p: List[str] = []
-    for c in ("Product ID", "Product Name", "Catalogue", "PDF Name", "Image File", "Verification Status", "SKU Status",
-              "Metadata Status", "Schema Version"):
+    mandatory = ["Product ID", "Catalogue", "PDF Name", "Image File", "Verification Status", "SKU Status",
+                 "Metadata Status", "Schema Version"]
+    if UNNAMED_FLAG not in t("Flags"):
+        # A Product Name is required, UNLESS the record says plainly that nobody could read one: that row is still written, so a
+        # catalogue is never invisible in the sheet, and the empty name column says the truth (see unified_extractor_names).
+        mandatory.insert(1, "Product Name")
+    for c in mandatory:
         if not t(c):
             p.append(f"missing mandatory '{c}'")
     if re.search(r"\s", t("Product ID")):

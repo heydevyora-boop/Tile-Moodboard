@@ -21,6 +21,10 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 #: method and flag written on a record filled from the extractor's reading
 METHOD = "extractor"
 FLAG = "name_read_by_image_extractor"
+#: a picture NOBODY could name: neither the engine (no profile, or nothing printed) nor the extractor. Its row is still
+#: written -- the Drive link, the page and the catalogue are real -- with the Product Name left empty and this flag saying so.
+#: Without it a whole catalogue could end up invisible in the sheet, which is what the owner asked never to happen again.
+FLAG_UNNAMED = "product_name_not_printed"
 BASIS = "same extracted image"
 STATUS = "needs_review"
 
@@ -91,12 +95,13 @@ def names_by_image(records: Iterable[Mapping[str, Any]]) -> Dict[Tuple[int, int]
 
 
 def apply_extractor_names(products: Iterable[Any], by_image: Mapping[Tuple[int, int], Mapping[str, Any]], *,
-                          catalogue_text: Any = None, enabled: bool = True) -> Dict[str, int]:
+                          catalogue_text: Any = None, enabled: bool = True, mark_unnamed: bool = True) -> Dict[str, int]:
     """Fill the Product Name of records the engine could not name, from the extractor's own reading of the same picture.
 
     A record the engine named is never touched. Returns what happened, for the run's report.
     """
-    report = {"filled": 0, "already_named": 0, "no_reading": 0, "refused": 0}
+    report = {"filled": 0, "already_named": 0, "no_reading": 0, "refused": 0, "unnamed": 0}
+    unnamed = []
     for p in products or ():
         if (getattr(p, "product_name", None) or "").strip():
             report["already_named"] += 1
@@ -106,10 +111,12 @@ def apply_extractor_names(products: Iterable[Any], by_image: Mapping[Tuple[int, 
         rec = by_image.get((int(getattr(p, "original_page", 0) or 0), int(getattr(p, "image_index", 0) or 0)))
         if not isinstance(rec, Mapping):
             report["no_reading"] += 1
+            unnamed.append(p)
             continue
         fields = name_fields(rec, catalogue_text=catalogue_text or getattr(p, "catalogue_name", None))
         if not fields["product_name"]:
             report["refused"] += 1
+            unnamed.append(p)
             continue
         p.product_name = fields["product_name"]
         p.method = METHOD
@@ -125,4 +132,8 @@ def apply_extractor_names(products: Iterable[Any], by_image: Mapping[Tuple[int, 
         if not (p.size or "").strip() and fields["size"]:
             p.size = fields["size"]
         report["filled"] += 1
+    for p in (unnamed if mark_unnamed else ()):
+        if not (getattr(p, "product_name", None) or "").strip() and FLAG_UNNAMED not in p.flags:
+            p.flags.append(FLAG_UNNAMED)                  # the row is written; the name column stays honestly empty
+            report["unnamed"] += 1
     return report

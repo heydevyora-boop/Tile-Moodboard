@@ -211,6 +211,15 @@ def extractor_names_allowed(env: Optional[Dict[str, str]] = None) -> bool:
     return str(e.get("UNIFIED_EXTRACTOR_NAMES", "true")).strip().lower() not in ("0", "false", "no", "off")
 
 
+def rows_without_name_allowed(env: Optional[Dict[str, str]] = None) -> bool:
+    """Whether a picture nobody could name still gets its row (default yes), so no catalogue is invisible in the sheet.
+
+    UNIFIED_ROWS_WITHOUT_NAME=false holds those rows back again (the image stays in Drive without a row).
+    """
+    e = os.environ if env is None else env
+    return str(e.get("UNIFIED_ROWS_WITHOUT_NAME", "true")).strip().lower() not in ("0", "false", "no", "off")
+
+
 def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float, *, out_root: Optional[str] = None,
                         env: Optional[Dict[str, str]] = None, name_runner: Optional[Callable] = None,
                         product_id_fn: Optional[Callable[[str, int], str]] = None,   # (pdf_path, image_index) -> legacy Product ID
@@ -251,12 +260,15 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
         per_pdf[os.path.basename(pdf)] = {"status": r["status"], "profile": r["profile"], "images": r["images"],
                                           "records": len(r["products"]), "join": r["join"],
                                           "page_scope": r["page_scope"]}
-    if extractor_names:                                        # catalogues with no profile: the extractor's own reading
-        from app.unified_extractor_names import apply_extractor_names
-        fill = apply_extractor_names(all_products, extractor_names, enabled=extractor_names_allowed(env))
-        if fill["filled"]:
-            print(f"[unified-metadata] Product Name taken from the image extractor's reading for {fill['filled']} record(s) "
-                  f"(Method 'extractor', Verification Status 'needs_review')")
+    from app.unified_extractor_names import apply_extractor_names   # catalogues with no profile: the extractor's own reading
+    fill = apply_extractor_names(all_products, extractor_names or {}, enabled=extractor_names_allowed(env),
+                                 mark_unnamed=rows_without_name_allowed(env))
+    if fill["filled"]:
+        print(f"[unified-metadata] Product Name taken from the image extractor's reading for {fill['filled']} record(s) "
+              f"(Method 'extractor', Verification Status 'needs_review')")
+    if fill["unnamed"]:
+        print(f"[unified-metadata] {fill['unnamed']} picture(s) no one could name: the row is still written with the Product "
+              f"Name empty and the flag 'product_name_not_printed' (nothing is invented)")
     sku_report = apply_skus_to_products(all_products, existing=existing_skus)   # collisions across the whole drive
     if existing_skus is not None:                              # running map across catalogues published one by one
         from app.unified_sku_wiring import sku_identity

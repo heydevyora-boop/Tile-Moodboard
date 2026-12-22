@@ -118,6 +118,11 @@ class Switch(unittest.TestCase):
         self.assertTrue(H.extractor_names_allowed({"UNIFIED_EXTRACTOR_NAMES": "true"}))
 
 
+#: the extractor runs as usual but its page analysis names nothing ("Product 1: UNKNOWN", as it answers on many catalogues)
+def nothing_read():
+    return mock.patch("tests.unified.test_cross_entry_points.GUESS", ("UNKNOWN", "", ""))
+
+
 class WholeRun(NoNet):
     """The command-line route (run_catalog / run_all_catalogs) on a catalogue NO profile describes."""
 
@@ -147,6 +152,25 @@ class WholeRun(NoNet):
             self.assertIn("name_read_by_image_extractor", str(row["Flags"]))
             self.assertTrue(str(row["Drive Link"]).startswith("https://drive.google.com/"))
         self.assertIn("no catalogue profile", log)
+
+    def test_any_catalogue_at_all_reaches_the_sheet(self):
+        """The owner's rule: whatever catalogue is run, its uploaded pictures must appear in UNIFIED_PRODUCT_MASTER. Here NO
+        profile describes it AND the extractor reads nothing usable ('UNKNOWN', as its page analysis sometimes answers): every
+        uploaded picture still gets its row, with the Product Name column honestly empty."""
+        with nothing_read():
+            svc, log = self.run_cli()
+        rows = upm(svc)
+        self.assertEqual(len(rows), 3)                           # one row per uploaded picture: nothing is invisible
+        for row in rows:
+            self.assertEqual(str(row["Product Name"]).strip(), "")           # nothing invented
+            self.assertIn("product_name_not_printed", str(row["Flags"]))
+            self.assertTrue(str(row["Drive Link"]).startswith("https://drive.google.com/"))
+            self.assertTrue(str(row["PDF Name"]).strip() and str(row["Catalogue Page"]).strip())
+
+    def test_rows_without_a_name_can_be_switched_off(self):
+        with nothing_read():
+            svc, _log = self.run_cli(env={**LIVE, "UNIFIED_ROWS_WITHOUT_NAME": "false"})
+        self.assertEqual(upm(svc), [])
 
     def test_the_switch_restores_the_stricter_behaviour(self):
         svc, _log = self.run_cli(env={**LIVE, "UNIFIED_EXTRACTOR_NAMES": "false"})

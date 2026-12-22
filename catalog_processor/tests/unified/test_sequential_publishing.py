@@ -102,15 +102,32 @@ class Sequential(NoNet):
         self.assertEqual(rows["GUESSED-NAME"]["Verification Status"], "needs_review")
         self.assertEqual(fake.uploads, 3)
 
-    def test_a_product_neither_the_engine_nor_the_extractor_can_name_is_still_held_back(self):
+    def unnamed_runner(self):
         def runner(pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False):
             return {"records": [name_rec("c:p003:t1", 3, [100, 0, 190, 90], "Product 1"),
                                 name_rec("c:p003:t3", 3, [300, 0, 390, 90], "Product 3")]}
+        return runner
+
+    def test_a_product_no_one_can_name_still_gets_its_row_with_an_empty_name(self):
+        """Nothing is invented and nothing disappears: the picture is in Drive, so its row is in the sheet with the Product
+        Name column honestly empty and the flag saying why."""
         with mock.patch("app.unified_extractor_names.usable_name", return_value=None):   # the extractor read nothing usable
-            svc, fake, log, _res = self.run_cli(n=3, names=runner)
-        self.assertEqual([r["Product Name"] for r in upm(svc)], ["Product 1", "Product 3"])   # nothing invented for product 2
+            svc, fake, log, _res = self.run_cli(n=3, names=self.unnamed_runner())
+        rows = upm(svc)
+        self.assertEqual(sorted(r["Product Name"] for r in rows), ["", "Product 1", "Product 3"])
+        blank = [r for r in rows if not r["Product Name"]][0]
+        self.assertIn("product_name_not_printed", str(blank["Flags"]))
+        self.assertTrue(str(blank["Drive Link"]).startswith("https://drive.google.com/"))
+        self.assertEqual(str(blank["Product Code / SKU"]).strip(), "")                   # no SKU without a name
+        self.assertEqual(fake.uploads, 3)
+
+    def test_the_switch_holds_a_nameless_row_back_again(self):
+        with mock.patch("app.unified_extractor_names.usable_name", return_value=None), \
+             mock.patch.dict(LIVE, {"UNIFIED_ROWS_WITHOUT_NAME": "false"}):
+            svc, fake, log, _res = self.run_cli(n=3, names=self.unnamed_runner())
+        self.assertEqual([r["Product Name"] for r in upm(svc)], ["Product 1", "Product 3"])
         self.assertIn("HELD BACK", log)
-        self.assertIn("UPLOAD WITHOUT ROW", log)                                             # reconciliation names it
+        self.assertIn("UPLOAD WITHOUT ROW", log)                                         # reconciliation names it
         self.assertEqual(fake.uploads, 3)
 
     def test_dry_run_still_publishes_nothing(self):
