@@ -242,7 +242,8 @@ def make_samples(folder: str, out_dir: str, say=print) -> list:
 def page_layout(page) -> dict:
     """What a profile needs from one page and nothing else: every printed text line with its position, size and font, and every
     picture's rectangle. No picture data, so the file stays small."""
-    d = page.get_text("dict")
+    import pymupdf
+    d = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)       # text only: never decodes the (huge) picture data
     lines, imgs = [], []
     for b in d.get("blocks", []):
         if b.get("type") == 1:
@@ -278,12 +279,21 @@ def make_layouts(folder: str, out_dir: str, say=print) -> list:
     for pdf in sorted(os.path.join(r, f) for r, _d, fs in os.walk(folder) for f in fs if f.lower().endswith(".pdf")):
         if match_profile(pdf)["profile"] is not None:
             continue
-        with pymupdf.open(pdf) as src:
-            pages = [dict(page=i + 1, **page_layout(src[i])) for i in range(len(src))]
         stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(pdf))[0]).strip("_")
         path = os.path.join(out_dir, f"{stem}__layout.json")
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"pdf": os.path.basename(pdf), "pages": pages}, fh, ensure_ascii=False, separators=(",", ":"))
+        try:
+            with pymupdf.open(pdf) as src:
+                pages = []
+                for i in range(len(src)):
+                    try:
+                        pages.append(dict(page=i + 1, **page_layout(src[i])))
+                    except Exception as exc:  # noqa: BLE001  one bad page must not lose the whole PDF
+                        pages.append({"page": i + 1, "error": f"{type(exc).__name__}: {exc}"})
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"pdf": os.path.basename(pdf), "pages": pages}, fh, ensure_ascii=False, separators=(",", ":"))
+        except Exception as exc:  # noqa: BLE001  one bad PDF must not stop the others or the zip
+            say(f"   {os.path.basename(pdf)}: SKIPPED ({type(exc).__name__}: {exc})")
+            continue
         made.append({"pdf": os.path.basename(pdf), "file": path, "kb": round(os.path.getsize(path) / 1024), "pages": len(pages)})
         say(f"   {os.path.basename(pdf)}: {len(pages)} pages -> {made[-1]['kb']} KB")
     if made:
