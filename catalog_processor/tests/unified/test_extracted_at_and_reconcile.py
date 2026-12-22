@@ -253,3 +253,38 @@ class StreamerReconciliation(PerTile):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoApprovedImages(unittest.TestCase):
+    """A catalogue whose profile is recognised but whose images were all rejected / already registered must not be reported
+    as 'no profile' (that sent the user looking in the wrong place), nor trigger the 'pages not processed' warning."""
+
+    def test_status_names_the_real_situation(self):
+        import tempfile
+        from app import unified_usb_hook as H
+        with tempfile.TemporaryDirectory() as d:
+            for profile, want in (({"catalog_id": "x", "catalogue_name": "X"}, "profile_found_no_approved_images"),
+                                  (None, "no_profile_metadata_not_extracted")):
+                with mock.patch.object(H, "select_profile", return_value=profile), \
+                        mock.patch("app.unified_bbox_recovery.recover_missing_bboxes", return_value={}), \
+                        mock.patch.object(H, "log_page_scope") as logged:
+                    r = H.build_pdf_records(os.path.join(d, "a.pdf"), d, 0.0, run_dir=d, image_provider=lambda p: ([], d))
+                self.assertEqual(r["status"], want)
+                self.assertEqual(r["records"] if "records" in r else len(r["products"]), 0)
+                logged.assert_called_once()
+
+    def test_no_pages_not_processed_warning_when_nothing_was_attempted(self):
+        import contextlib
+        import io
+        from app import unified_usb_hook as H
+        scope = {"pdf_pages": 21, "profile_cap": 5, "full_mode": True, "effective_limit": "unlimited", "cap_overridden": True,
+                 "over_cap": True, "pages_processed": 0, "pages_skipped": list(range(1, 22)), "complete": False,
+                 "status": "profile_found_no_approved_images"}
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            H.log_page_scope("a.pdf", scope)
+        self.assertNotIn("WARNING", buf.getvalue())
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            H.log_page_scope("a.pdf", dict(scope, status="metadata_extracted"))
+        self.assertIn("WARNING", buf.getvalue())

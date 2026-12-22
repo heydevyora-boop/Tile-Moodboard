@@ -146,7 +146,7 @@ def log_page_scope(pdf_name: str, scope: Dict[str, Any]) -> None:
     if scope["over_cap"] and not scope["full_mode"]:
         print(f"[unified-metadata] NOTE: {pdf_name} has {scope['pdf_pages']} pages, over the profile cap of {scope['profile_cap']}: "
               f"metadata was NOT read (images are unaffected). Set {ENV_ALLOW_FULL}=true to process every page.")
-    if scope["full_mode"] and scope["complete"] is False:
+    if scope["full_mode"] and scope["complete"] is False and str(scope["status"]).startswith("metadata_"):
         print(f"[unified-metadata] WARNING: full mode is on but {len(sk)} page(s) were not processed: {_page_ranges(sk)}")
 
 
@@ -165,7 +165,8 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
     bbox_report = recover_missing_bboxes(pdf_path, images, images_dir)
     profile = select_profile(str(pdf_path))
     name_dicts: List[Dict[str, Any]] = []
-    status = "no_profile_metadata_not_extracted"
+    # a catalogue WITH a profile but no approved/uploaded image has nothing to attach text to: say that, not "no profile"
+    status = "no_profile_metadata_not_extracted" if not profile else "profile_found_no_approved_images"
     pages_report = None
     if profile and images:
         runner = name_runner
@@ -363,7 +364,7 @@ def _log_report(report: Dict[str, Any], collector: DriveResultCollector, recorde
     sku = report.get("sku_report") or {}
     per_pdf = report.get("per_pdf") or {}
     images = sum(int(v.get("images", 0) or 0) for v in per_pdf.values())
-    with_meta = sum(1 for v in per_pdf.values() if str(v.get("status")) == "metadata_extracted")
+    with_meta = sum(1 for v in per_pdf.values() if v.get("profile"))          # catalogues whose profile was recognised
     for name, info in per_pdf.items():
         print(f"[unified-metadata]   {name}: {info.get('status')} | images={info.get('images', 0)} | "
               f"records={info.get('records', 0)}")
