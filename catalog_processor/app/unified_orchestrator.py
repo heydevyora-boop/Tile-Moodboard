@@ -332,12 +332,31 @@ def sheet_preflight(env: Optional[Dict[str, str]], service_factory: Optional[Cal
         print(f"[unified-metadata] sheet header setup skipped ({type(exc).__name__}: {exc})")
 
 
+PIP_NAMES = {"imagehash": "ImageHash", "cv2": "opencv-python-headless", "fitz": "pymupdf", "pymupdf": "pymupdf", "PIL": "pillow",
+             "dotenv": "python-dotenv", "googleapiclient": "google-api-python-client", "numpy": "numpy",
+             "google": "google-api-python-client google-auth google-auth-oauthlib google-genai"}
+
+
+def missing_dependency_message(exc: BaseException) -> str:
+    """One clear message for a library that is not installed in the active Python (instead of the same traceback per catalogue)."""
+    mod = (getattr(exc, "name", None) or "").split(".")[0] or "a required library"
+    pkg = PIP_NAMES.get(mod, mod)
+    return ("\nSTOPPED before processing any catalogue: a required library is not installed in this Python environment.\n"
+            f"  missing module : {mod}\n"
+            f"  fix            : pip install {pkg}\n"
+            "  or everything  : pip install -r requirements.txt\n"
+            "  (run it in the SAME terminal/virtual environment you start this command from, then run the command again)\n")
+
+
 def process_catalog_with_unified(pdf_path, output_root="output", *, legacy: Optional[Callable] = None,
                                  env: Optional[Dict[str, str]] = None, boundary_module: Any = None, **kwargs) -> Any:
     """Drop-in replacement for ``app.catalog_pipeline.process_catalog`` (same arguments, same return value)."""
     load_env_once()
     if legacy is None:
-        import app.catalog_pipeline as cp
+        try:
+            import app.catalog_pipeline as cp
+        except ModuleNotFoundError as exc:      # SystemExit is not an Exception: run_all_catalogs stops at once instead of failing every PDF
+            raise SystemExit(missing_dependency_message(exc)) from exc
         legacy = cp.process_catalog
         boundary_module = boundary_module or cp
     pdf = str(pdf_path)
