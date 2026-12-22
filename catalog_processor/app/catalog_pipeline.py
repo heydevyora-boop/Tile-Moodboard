@@ -2612,6 +2612,29 @@ def _merge_product_metadata(
     return data
 
 
+# Set by the Unified Metadata Engine while a catalogue is being extracted: (page, image_path) -> the product name the catalogue
+# PRINTS at that picture's place, or None. Left as None, nothing below changes.
+UNIFIED_PRINTED_PRODUCT_AT = None
+
+
+def printed_product_at(
+    image_record
+):
+    """The product name printed at this picture's place on the page, as read from the catalogue itself (None if unknown)."""
+    lookup = UNIFIED_PRINTED_PRODUCT_AT
+
+    if lookup is None:
+        return None
+
+    try:
+        return lookup(
+            image_record.get("page"),
+            image_record.get("path")
+        )
+    except Exception:
+        return None
+
+
 def _is_approved_tile(
     analysis
 ):
@@ -3223,48 +3246,62 @@ def process_primary_product(
     if not _is_approved_tile(
         analysis
     ):
-        reason = (
-            analysis.get(
-                "reason"
-            )
-            or
-            "Gemini did not approve this image as one standalone tile."
+        printed_name = printed_product_at(
+            image_record
         )
 
+        if not printed_name:
+            reason = (
+                analysis.get(
+                    "reason"
+                )
+                or
+                "Gemini did not approve this image as one standalone tile."
+            )
+
+            _print_candidate_status(
+                image_record,
+                "REJECTED",
+                reason,
+                STATUS_GEMINI_REJECTED
+            )
+
+            rejected_copy = (
+                _copy_for_local_status(
+                    image_path,
+                    directories["rejected"],
+                    processing_id,
+                    "REJECTED"
+                )
+            )
+
+            record = {
+                **base_record,
+                "gemini_status":
+                    STATUS_GEMINI_REJECTED,
+                "confidence":
+                    confidence,
+                "status":
+                    STATUS_GEMINI_REJECTED,
+                "reason":
+                    reason,
+                "rejected_copy":
+                    str(rejected_copy)
+                    if rejected_copy
+                    else None,
+            }
+
+            return _save_and_sheet(
+                record
+            )
+
+        # The catalogue prints a product name at exactly this picture's place, so this IS a product panel of the catalogue,
+        # whatever the picture classifier made of it. The printed catalogue, not the classifier, owns the name.
         _print_candidate_status(
             image_record,
-            "REJECTED",
-            reason,
-            STATUS_GEMINI_REJECTED
-        )
-
-        rejected_copy = (
-            _copy_for_local_status(
-                image_path,
-                directories["rejected"],
-                processing_id,
-                "REJECTED"
-            )
-        )
-
-        record = {
-            **base_record,
-            "gemini_status":
-                STATUS_GEMINI_REJECTED,
-            "confidence":
-                confidence,
-            "status":
-                STATUS_GEMINI_REJECTED,
-            "reason":
-                reason,
-            "rejected_copy":
-                str(rejected_copy)
-                if rejected_copy
-                else None,
-        }
-
-        return _save_and_sheet(
-            record
+            "KEPT",
+            f"the catalogue prints '{printed_name}' at this picture's place on the page",
+            STATUS_GEMINI_APPROVED
         )
 
     # --------------------------------------------------------

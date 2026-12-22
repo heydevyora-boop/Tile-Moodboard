@@ -58,7 +58,7 @@
     "size_accept_confidence": 0.85,
     "min_ink": 0.0008,
     "dpi": 300,
-    "gemini_fallback": false
+    "gemini_fallback": true
   },
   "suspect_tokens": {},
   "max_pages_without_approval": 12,

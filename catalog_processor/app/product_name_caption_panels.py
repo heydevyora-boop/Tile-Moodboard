@@ -2,8 +2,9 @@
 name printed in a small caption directly under each panel (Morson Picket Series Luxotic+ 600x1200).
 
 Everything is READ from the page, nothing is guessed:
-  * name       = the caption strip directly under the panel, read by OCR (tesseract); Gemini label reading only as the approved
-                 fallback when OCR is low-confidence / unavailable (never auto-verified);
+  * name       = the caption strip directly under the panel, read by OCR (tesseract). Where tesseract is not installed, or it
+                 cannot read the strip, the SAME strip is read from two different renderings of the page by the Gemini label
+                 reader; the value is used only when both transcriptions agree exactly, otherwise it stays a candidate;
   * series     = the page heading (large title at the top of the page), read by OCR;
   * thickness  = "Thickness <n>mm" printed under the heading, read by OCR;
   * collection = the word(s) after the brand in the footer line ("Morson / Luxotic+"), read by OCR from the first product page;
@@ -48,7 +49,7 @@ def _caption_box(model: PageModel, tile: ImageGroup, tiles: Sequence[ImageGroup]
 
 def _ocr(ctx, page, bbox, kind: str, plausible, psms=(7, 6), accept: Optional[float] = None) -> Dict[str, Any]:
     """OCR one strip; Gemini only when OCR is low-confidence/implausible (and only if the caller / profile allows it)."""
-    from app.product_name_gemini_fallback import read_label
+    from app.product_name_gemini_fallback import read_label_many
     ocr_cfg = ctx.profile.get("ocr", {})
     accept, review = (accept if accept is not None else ocr_cfg.get("accept_confidence", 0.90)), ocr_cfg.get("review_confidence", 0.70)
     st = ctx.ocr_stats
@@ -58,37 +59,57 @@ def _ocr(ctx, page, bbox, kind: str, plausible, psms=(7, 6), accept: Optional[fl
         st.implausible += 1
         return {"text": None, "confidence": 0.0, "method": METHOD_OCR, "flags": [f"no_text_in_region:{kind}"],
                 "accepted": False, "ocr_text": None}
-    best = None
-    for psm in psms:
-        res = read_text(img, psm=psm, plausible=plausible)
-        key = (bool(res.text) and plausible(res.text), res.confidence)
-        if best is None or key > best[0]:
-            best = (key, res)
-    res = best[1]
-    st.confidences.append(res.confidence)
-    ok = bool(res.text) and plausible(res.text)
-    out: Dict[str, Any] = {"text": res.text if ok else None, "confidence": res.confidence, "method": METHOD_OCR,
-                           "flags": [] if tesseract_available() else ["tesseract_not_installed"],
-                           "accepted": ok and res.confidence >= accept, "ocr_text": res.text}
+    have_ocr = tesseract_available()
+    res, ok = None, False
+    if have_ocr:
+        best = None
+        for psm in psms:
+            r = read_text(img, psm=psm, plausible=plausible)
+            key = (bool(r.text) and plausible(r.text), r.confidence)
+            if best is None or key > best[0]:
+                best = (key, r)
+        res = best[1]
+        st.confidences.append(res.confidence)
+        ok = bool(res.text) and plausible(res.text)
+    out: Dict[str, Any] = {"text": (res.text if ok else None) if res else None,
+                           "confidence": res.confidence if res else 0.0, "method": METHOD_OCR,
+                           "flags": [] if have_ocr else ["tesseract_not_installed"],
+                           "accepted": bool(ok and res and res.confidence >= accept),
+                           "ocr_text": res.text if res else None}
     if out["accepted"]:
         st.accepted += 1
         return out
     st.low_confidence += 1 if ok else 0
     st.implausible += 0 if ok else 1
-    out["flags"].append(f"ocr_{'low_confidence' if ok else 'implausible'}:{kind}")
-    # Gemini label reading is OFF unless asked for: the caller (use_gemini), the profile, or UNIFIED_NAMES_GEMINI_FALLBACK=true.
-    use_g = (ctx.use_gemini or bool(ocr_cfg.get("gemini_fallback"))
+    if have_ocr:
+        out["flags"].append(f"ocr_{'low_confidence' if ok else 'implausible'}:{kind}")
+    # The Gemini label reader stands in where tesseract cannot read the page: it is used when tesseract is not installed, when the
+    # profile asks for it, when the caller does (use_gemini), or with UNIFIED_NAMES_GEMINI_FALLBACK=true.
+    use_g = (ctx.use_gemini or bool(ocr_cfg.get("gemini_fallback")) or not have_ocr
              or os.getenv("UNIFIED_NAMES_GEMINI_FALLBACK", "").strip().lower() in ("1", "true", "yes"))
     st.to_gemini += 1
-    g = read_label(img, kind, stats=ctx.gemini_stats, enabled=use_g, client_factory=ctx.gemini_client_factory)
+    crops = [img, render_crop(page, _widen(bbox, ocr_cfg), dpi=ocr_cfg.get("second_dpi", 400))] if use_g else []
+    g = read_label_many(crops, kind, stats=ctx.gemini_stats, enabled=use_g, client_factory=ctx.gemini_client_factory)
     if g.available and g.legible and g.text:
-        out.update(text=g.text, confidence=g.confidence, method=METHOD_GEMINI, accepted=False)
-        out["flags"].append(f"read_by_gemini_fallback:{kind}")
+        # two renderings of the same printed strip, read separately: only an exact agreement may stand as the printed value
+        agreed = bool(g.agreed and plausible(g.text))
+        out.update(text=g.text, confidence=g.confidence, method=METHOD_GEMINI, accepted=agreed)
+        out["flags"].append(f"{'read_from_page_image' if agreed else 'read_by_gemini_fallback'}:{kind}")
+        if agreed:
+            st.accepted += 1
+        elif g.reads >= 2 and not g.agreed:
+            out["flags"].append(f"gemini_reads_disagree:{kind}")
     else:
         out["flags"].append(f"gemini_{'no_answer' if g.available else 'unavailable'}:{kind}")
-        if not (ok and res.confidence >= review):
+        if not (ok and res and res.confidence >= review):
             out["text"] = None
     return out
+
+
+def _widen(bbox: Sequence[float], ocr_cfg: Dict[str, Any]) -> List[float]:
+    """The same strip, framed a little wider: a second, independent look at the printed text."""
+    pad = float(ocr_cfg.get("second_pad", 3.0))
+    return [bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad]
 
 
 def _cached(ctx, key: str, compute):
@@ -179,7 +200,9 @@ def resolve_caption_panels(ctx, doc, page, model: PageModel, pc: PageClass) -> T
             rec.method, rec.confidence = r["method"], round(float(r["confidence"]), 3)
             if r["accepted"]:
                 rec.status = STATUS_VERIFIED
-                rec.evidence = "name printed in the caption directly under this panel (OCR: the PDF has no text layer)"
+                rec.evidence = ("name printed in the caption directly under this panel, read from the page image "
+                                "(two renderings agree)" if r["method"] == METHOD_GEMINI else
+                                "name printed in the caption directly under this panel (OCR: the PDF has no text layer)")
             else:
                 rec.status = STATUS_NEEDS_REVIEW
                 rec.evidence = "caption under this panel read with low OCR confidence / by the Gemini label fallback"

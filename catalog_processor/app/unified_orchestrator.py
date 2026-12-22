@@ -119,10 +119,18 @@ def cli_product_listener(module: Any, streamer: Any, collector: DriveResultColle
         cli_product_event(streamer, collector, record)
         return out
     module._append_sheet_record = wrapped
+    # ... and let the extractor ask the printed catalogue before it throws a picture away (a panel the catalogue labels with a
+    # product name is a product). The extractor keeps every other decision.
+    had_lookup = hasattr(module, "UNIFIED_PRINTED_PRODUCT_AT")
+    previous = getattr(module, "UNIFIED_PRINTED_PRODUCT_AT", None)
+    if had_lookup:
+        module.UNIFIED_PRINTED_PRODUCT_AT = streamer.printed_product_at
     try:
         yield
     finally:
         module._append_sheet_record = original
+        if had_lookup:
+            module.UNIFIED_PRINTED_PRODUCT_AT = previous
 
 
 def cli_results_all_streamed(result: Any, streamer: Any) -> bool:

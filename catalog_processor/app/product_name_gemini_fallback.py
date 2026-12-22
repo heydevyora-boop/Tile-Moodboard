@@ -9,8 +9,15 @@ Design constraints (approved):
   * Does NOT import ``gemini_service.py`` (that module raises at import time
     when the key is missing and is protected). It reads the same environment
     variables (``GEMINI_MODEL`` default ``gemini-3.1-flash-lite``) itself.
-  * An answer from Gemini is never auto-verified: the record keeps
+  * A SINGLE answer from Gemini is never auto-verified: the record keeps
     ``needs_review`` and the method is recorded as "Gemini".
+  * ``read_label_many`` reads the SAME printed label from two different
+    renderings of the page region (different resolution / padding). Only when
+    both transcriptions agree exactly is the read strong enough to stand on its
+    own (``agreed``); the caller may then treat it as a printed value. Two
+    renderings are two separate looks at the paper, so an agreement is evidence
+    about what is printed, not the model repeating itself: a catalogue whose
+    pages carry no text layer can be read no other way.
 """
 
 from __future__ import annotations
@@ -47,6 +54,8 @@ class GeminiResult:
     legible: bool = False
     confidence: float = 0.0
     error: Optional[str] = None
+    reads: int = 0                 # how many renderings were read
+    agreed: bool = False           # every rendering returned the same text
 
 
 @dataclass
@@ -66,6 +75,36 @@ def gemini_configured() -> bool:
 def _default_client_factory():  # pragma: no cover - needs network + key
     from google import genai
     return genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+
+
+def _same(a: Optional[str], b: Optional[str]) -> bool:
+    def norm(t: Optional[str]) -> str:
+        return re.sub(r"[^a-z0-9]+", "", (t or "").lower())
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def read_label_many(
+    images,
+    kind: str,
+    stats: Optional[GeminiStats] = None,
+    enabled: bool = True,
+    client_factory: Optional[Callable[[], object]] = None,
+) -> GeminiResult:
+    """Read ONE printed label from several renderings of the same page region (see the module docstring).
+
+    ``agreed`` is True only when at least two renderings were read and every one returned the same text; the spelling kept is the
+    first rendering's, exactly as it came back."""
+    results = [read_label(img, kind, stats=stats, enabled=enabled, client_factory=client_factory) for img in images or []]
+    if not results:
+        return GeminiResult(available=False, error="no_crop")
+    first = results[0]
+    legible = [r for r in results if r.legible and r.text]
+    agreed = len(results) >= 2 and len(legible) == len(results) and all(_same(results[0].text, r.text) for r in results[1:])
+    return GeminiResult(available=any(r.available for r in results),
+                        text=(legible[0].text if legible else None),
+                        legible=bool(legible) and len(legible) == len(results),
+                        confidence=0.92 if agreed else (0.6 if legible else 0.0),
+                        error=first.error, reads=len(results), agreed=agreed)
 
 
 def read_label(

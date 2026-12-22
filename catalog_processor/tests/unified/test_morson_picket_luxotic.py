@@ -145,15 +145,130 @@ class CaptionPanelsRealLayout(unittest.TestCase):
         self.assertEqual(r.size, "600x1200mm")                                  # fallback: the size written in the file name
         self.assertIn("size_from_catalogue_title", r.flags)
 
-    def test_gemini_label_reading_is_off_by_default_even_when_a_key_is_configured(self):
+    def test_the_captions_are_read_by_ocr_alone_when_tesseract_is_installed(self):
+        """With Gemini answering nothing at all, every caption is still read: tesseract does the work and Gemini is not needed."""
         from app.product_name_backfill import run_catalog
         from app.product_name_classifier import load_profile
-        prof = load_profile("morson_picket_luxotic")
-        self.assertFalse(prof["ocr"]["gemini_fallback"])
-        prof["thickness"] = {"region": [0.5, 0.4, 0.6, 0.45]}                    # a region with no thickness text
-        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "configured-but-must-not-be-used"}):
-            res = run_catalog(self.pdf, prof, os.path.join(self.tmp, "out3"), allow_full=True)
-        self.assertEqual(res["records"][0].product_name, "Picket Cora")        # and AssertionError above would have been raised
+        from app.product_name_schema import METHOD_OCR
+        with mock.patch("app.product_name_gemini_fallback.read_label", side_effect=lambda img, kind, **kw: _illegible()):
+            res = run_catalog(self.pdf, load_profile("morson_picket_luxotic"), os.path.join(self.tmp, "out4"), allow_full=True)
+        self.assertEqual([r.product_name for r in res["records"]],
+                         ["Picket Cora", "Picket Green", "Picket Crema", "Picket White"])
+        for r in res["records"]:
+            self.assertEqual(r.method, METHOD_OCR)
+            self.assertNotIn("read_by_gemini_fallback:name", r.flags)
+
+
+def _illegible():
+    from app.product_name_gemini_fallback import GeminiResult
+    return GeminiResult(available=True, text=None, legible=False, confidence=0.0)
+
+
+@unittest.skipUnless(HAVE_PDF and HAVE_OCR, "needs pymupdf, Pillow and the tesseract binary")
+class WithoutTesseract(unittest.TestCase):
+    """The user's Windows machine had no tesseract: every caption came back empty, so the sheet got no row at all.
+
+    Without tesseract the same printed strip is read from two renderings of the page by the Gemini label reader, and only an exact
+    agreement may stand as the printed name. (The stub here reads the crop the same way Gemini would be asked to: from the picture
+    of the page, through this machine's own OCR.)"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.pdf = os.path.join(cls.tmp, FILE)
+        build_pdf(cls.pdf)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_names(self, reader, out):
+        from app.product_name_backfill import run_catalog
+        from app.product_name_classifier import load_profile
+        with mock.patch("app.product_name_caption_panels.tesseract_available", return_value=False), \
+             mock.patch("app.product_name_gemini_fallback.read_label", side_effect=reader):
+            return run_catalog(self.pdf, load_profile("morson_picket_luxotic"), os.path.join(self.tmp, out), allow_full=True)
+
+    @staticmethod
+    def _read(img, kind, **kw):
+        from app.product_name_gemini_fallback import GeminiResult
+        from app.product_name_ocr import read_text
+        text = read_text(img, psm=7).text or None
+        return GeminiResult(available=True, text=text, legible=bool(text), confidence=0.6)
+
+    def test_both_renderings_agree_so_the_printed_name_is_used(self):
+        res = self.run_names(self._read, "g1")
+        from app.product_name_schema import METHOD_GEMINI, STATUS_VERIFIED
+        self.assertEqual([r.product_name for r in res["records"]],
+                         ["Picket Cora", "Picket Green", "Picket Crema", "Picket White"])
+        for r in res["records"]:
+            self.assertEqual((r.status, r.method), (STATUS_VERIFIED, METHOD_GEMINI))
+            self.assertIn("read_from_page_image:name", r.flags)
+            self.assertIn("tesseract_not_installed", r.flags)                    # the run says why it had to read the picture
+            self.assertIn("two renderings agree", r.evidence)
+
+    def test_two_readings_that_differ_never_become_a_product_name(self):
+        seen = {"n": 0}
+
+        def flaky(img, kind, **kw):
+            res = self._read(img, kind, **kw)
+            seen["n"] += 1
+            if kind == "name" and seen["n"] % 2 == 0 and res.text:
+                res.text = res.text + "x"                                        # the second look reads something else
+            return res
+        res = self.run_names(flaky, "g2")
+        r = res["records"][0]
+        self.assertIn("gemini_reads_disagree:name", r.flags)
+        self.assertNotEqual(r.status, "verified")
+        # what reaches the sheet: the name is NOT assigned, it is kept as a candidate for a person to settle
+        from app.unified_join import ExtractedImage, join
+        img = ExtractedImage(original_page=r.page, image_index=1, file="p4.jpg", sha256="a" * 8, width=1346, height=673,
+                             bboxes=[tuple(r.bbox)])
+        prods, _ = join([img], [r.to_dict()], catalog_id="c", pdf_name=FILE, catalogue_name="n", catalogue_source="usb")
+        self.assertIsNone(prods[0].product_name)
+        self.assertEqual(prods[0].verification_status, "needs_review")
+        self.assertTrue(prods[0].candidate_names)
+
+    def test_no_gemini_at_all_leaves_the_name_empty_and_says_so(self):
+        from app.product_name_gemini_fallback import GeminiResult
+        res = self.run_names(lambda img, kind, **kw: GeminiResult(available=False, error="gemini_not_configured_or_disabled"), "g3")
+        self.assertEqual([r.product_name for r in res["records"]], [None] * 4)
+        self.assertIn("gemini_unavailable:name", res["records"][0].flags)
+        self.assertIn("tesseract_not_installed", res["records"][0].flags)
+
+
+class GeminiDoubleRead(unittest.TestCase):
+    def results(self, *texts):
+        from app.product_name_gemini_fallback import GeminiResult, read_label_many
+        it = iter(texts)
+        with mock.patch("app.product_name_gemini_fallback.read_label",
+                        side_effect=lambda img, kind, **kw: _mk(next(it))):
+            return read_label_many([object()] * len(texts), "name")
+
+    def test_an_exact_agreement_is_the_only_way_to_stand_as_printed_text(self):
+        r = self.results("Picket Cora", "Picket Cora")
+        self.assertEqual((r.text, r.agreed, r.reads), ("Picket Cora", True, 2))
+        self.assertGreaterEqual(r.confidence, 0.9)
+
+    def test_spacing_and_case_differences_still_count_as_the_same_text(self):
+        self.assertTrue(self.results("PICKET CORA", "Picket  Cora").agreed)
+
+    def test_two_different_readings_do_not_agree(self):
+        r = self.results("Picket Cora", "Picket Coral")
+        self.assertEqual((r.agreed, r.text, r.confidence), (False, "Picket Cora", 0.6))
+
+    def test_one_unreadable_reading_blocks_the_agreement(self):
+        r = self.results("Picket Cora", None)
+        self.assertFalse(r.agreed)
+        self.assertFalse(r.legible)
+
+    def test_a_single_reading_never_agrees_with_itself(self):
+        self.assertFalse(self.results("Picket Cora").agreed)
+
+
+def _mk(text):
+    from app.product_name_gemini_fallback import GeminiResult
+    return GeminiResult(available=True, text=text, legible=bool(text), confidence=0.6 if text else 0.0)
 
 
 class ProfileSelection(unittest.TestCase):

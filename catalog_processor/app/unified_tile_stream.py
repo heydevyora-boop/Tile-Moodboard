@@ -32,6 +32,7 @@ class TileStreamer:
         self.sources_seen: Set[str] = set()               # command-line route: source images already published from
         self.multi: Set[str] = set()                      # ... and those a second product was cut from (left to the PDF-end stage)
         self.outcomes: List[Dict[str, Any]] = []          # one entry per approved image that reached Drive (for the reconciliation)
+        self._said_no_names = False
         self._svc: Any = None
         factory = self.kw.get("service_factory")
         if factory is not None:                       # one Sheets service for the whole run, not one per tile
@@ -48,6 +49,7 @@ class TileStreamer:
         self.sources_seen, self.multi = set(), set()
         self.outcomes = []
         self.blocked = ""
+        self._said_no_names = False
         if self.profile is None:
             say(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile, per-tile publishing skipped")
             return
@@ -85,7 +87,52 @@ class TileStreamer:
         except Exception as exc:  # noqa: BLE001 -- reported; the tile is still published without invented names
             say(f"[unified-metadata]   page {page}: names not read ({type(exc).__name__}: {exc})")
         self.pages[page] = recs
+        if recs and not any(r.get("product_name") for r in recs) and not self._said_no_names:
+            self._said_no_names = True
+            say(f"[unified-metadata] NOTE: no printed product name could be read on page {page} of "
+                f"{os.path.basename(self.pdf)} ({self.name_reading_tools()}). A row is written only for a product whose name "
+                f"is printed in the catalogue, so these images stay in Drive without a row until a name can be read.")
         return recs
+
+    @staticmethod
+    def name_reading_tools() -> str:
+        """What is available on THIS machine to read a printed name: said once when nothing could be read."""
+        from app.product_name_gemini_fallback import gemini_configured
+        from app.product_name_ocr import tesseract_available
+        return (f"tesseract OCR: {'installed' if tesseract_available() else 'NOT installed'}; "
+                f"Gemini label reader: {'GEMINI_API_KEY configured' if gemini_configured() else 'no GEMINI_API_KEY'}")
+
+    def printed_product_at(self, page: Any, image_path: Any) -> Optional[str]:
+        """The product name the catalogue PRINTS at this picture's place on the page, or None.
+
+        The image extractor asks this before it throws a picture away: a panel the catalogue itself labels with a product name is
+        a product, whatever a picture classifier makes of it. Only a name the engine verified counts, and only when the printed
+        name's box really covers this picture (the same geometry rule the join uses). Never raises into the extractor."""
+        try:
+            if self.pdf is None or self.profile is None or self.blocked:
+                return None
+            page = int(page)
+            named = [r for r in self._names_for_page(page)
+                     if r.get("product_name") and r.get("status") in ("verified", "structural")]
+            if not named:
+                return None
+            from app.unified_join import validate_association
+            path = str(image_path)
+            if not os.path.isfile(path):
+                return None
+            img = self.hook.ExtractedImage(original_page=page, image_index=0, file=os.path.basename(path), sha256="",
+                                           width=0, height=0, xref=None, bboxes=[])
+            from app.unified_bbox_recovery import recover_missing_bboxes
+            recover_missing_bboxes(self.pdf, [img], os.path.dirname(path))
+            best, name = 0.0, None
+            for r in named:
+                ok, o = validate_association(img, r)
+                if ok and o > best:
+                    best, name = o, r["product_name"]
+            return name
+        except Exception as exc:  # noqa: BLE001 -- a diagnosis that fails must never change what the extractor does
+            say(f"[unified-metadata] printed-name lookup failed ({type(exc).__name__}: {exc})")
+            return None
 
     def tile(self, product_id: str, image: Dict[str, Any], uploaded: Dict[str, Any]) -> bool:
         if self.pdf is None or self.profile is None:
@@ -129,7 +176,8 @@ class TileStreamer:
             named = next((pr.product_name for pr in products if pr.product_name), None)
             overlap = None
             try:
-                overlap = round(max([h.best_overlap(img, r.get("bbox")) for r in self._names_for_page(page)] or [0.0]), 3)
+                from app.unified_join import best_overlap
+                overlap = round(max([best_overlap(img, r.get("bbox")) for r in self._names_for_page(page)] or [0.0]), 3)
             except Exception:  # noqa: BLE001 -- diagnostics only
                 pass
             page_names = sorted({r.get("product_name") for r in self._names_for_page(page) if r.get("product_name")})

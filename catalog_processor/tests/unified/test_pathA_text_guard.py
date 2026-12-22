@@ -96,7 +96,8 @@ class OnlyTheOutputBoundariesChanged(unittest.TestCase):
                if isinstance(n, ast.FunctionDef)}
         # added: one numpy-safe JSON fallback (a numpy int64 page index made every finished product fail after its Drive upload) and
         # three small helpers of the product-identity check (a size is not a product code; a series title is not a product name)
-        self.assertEqual(set(new) - set(old), {"_json_default", "_identity_words", "is_size_only_code", "is_catalogue_title_name"})
+        self.assertEqual(set(new) - set(old), {"_json_default", "_identity_words", "is_size_only_code", "is_catalogue_title_name",
+                                               "printed_product_at"})
         self.assertEqual(set(old) - set(new), set())
         self.assertEqual(sorted(k for k in old if old[k] != new[k]),
                          sorted(["_append_sheet_record", "_append_source_reference", "_save_page_duplicate_reference",
@@ -105,10 +106,7 @@ class OnlyTheOutputBoundariesChanged(unittest.TestCase):
         for name in ("_save_json_file", "_append_source_reference", "_upload_catalog_source_manifest", "save_report"):
             self.assertIn("_json_default", new[name], name)       # the ONLY change in those four: json writers take default=_json_default
 
-    def test_identity_check_changes_only_pass_the_catalogue_title_on(self):
-        """process_primary_product / _save_page_duplicate_reference: the ONLY change is the extra ``hierarchy.get("catalog_name")``
-        argument of the identity calls; build_identity_keys / find_existing_product gain only that parameter and the two guards."""
-        import re
+    def base_and_now(self):
         import shutil
         import subprocess
         if not shutil.which("git"):
@@ -117,20 +115,55 @@ class OnlyTheOutputBoundariesChanged(unittest.TestCase):
                              text=True, cwd=CP.parent)
         if out.returncode != 0:
             self.skipTest("base commit not available")
-        new_src = (CP / "app" / "catalog_pipeline.py").read_text(encoding="utf-8")
+        return out.stdout, (CP / "app" / "catalog_pipeline.py").read_text(encoding="utf-8")
 
-        def seg(src, name):
-            tree = ast.parse(src)
-            node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
-            return ast.get_source_segment(src, node)
-        for name in ("process_primary_product", "_save_page_duplicate_reference"):
-            stripped = re.sub(r",\s*hierarchy\.get\(\s*\"catalog_name\"\s*\)", "", seg(new_src, name))
-            self.assertEqual(ast.dump(ast.parse(stripped)), ast.dump(ast.parse(seg(out.stdout, name))), name)
-        keys = seg(new_src, "build_identity_keys")
+    @staticmethod
+    def _calls(src, name):
+        import collections
+        node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == name)
+        c: "collections.Counter[str]" = collections.Counter()
+        for n in ast.walk(node):
+            if isinstance(n, ast.Call):
+                c[ast.unparse(n.func)] += 1
+        return c
+
+    def test_nothing_the_extractor_did_was_taken_away(self):
+        """Every call the two changed extractor functions made at the base is still made, and the additions are exactly the
+        catalogue title passed to the identity check and the printed-name question asked before a picture is thrown away."""
+        old_src, new_src = self.base_and_now()
+        added = {"process_primary_product": {"_print_candidate_status": 1, "hierarchy.get": 2, "printed_product_at": 1},
+                 "_save_page_duplicate_reference": {"hierarchy.get": 1},
+                 "build_identity_keys": {"is_size_only_code": 1, "is_catalogue_title_name": 1},
+                 "find_existing_product": {}}
+        for name, expect in added.items():
+            a, b = self._calls(old_src, name), self._calls(new_src, name)
+            self.assertEqual({k: b[k] - a.get(k, 0) for k in b if b[k] > a.get(k, 0)}, expect, name)
+            self.assertEqual({k: a[k] - b.get(k, 0) for k in a if a[k] > b.get(k, 0)}, {}, f"{name}: calls removed")
+
+    def test_a_picture_is_kept_only_when_the_catalogue_prints_a_name_at_its_place(self):
+        _, new_src = self.base_and_now()
+        node = next(n for n in ast.parse(new_src).body if isinstance(n, ast.FunctionDef) and n.name == "process_primary_product")
+        src = ast.get_source_segment(new_src, node)
+        self.assertLess(src.index("printed_name = printed_product_at"), src.index("if not printed_name:"))
+        self.assertIn("STATUS_GEMINI_REJECTED", src.split("if not printed_name:")[1].split("\"KEPT\"")[0])
+        # the lookup is off unless the metadata engine sets it, and it can never raise into the extractor
+        reader = next(n for n in ast.parse(new_src).body if isinstance(n, ast.FunctionDef) and n.name == "printed_product_at")
+        body = ast.get_source_segment(new_src, reader)
+        self.assertIn("if lookup is None:", body)
+        self.assertIn("except Exception:", body)
+        self.assertIn("UNIFIED_PRINTED_PRODUCT_AT = None", new_src)
+
+    def test_the_identity_helpers_keep_their_guards(self):
+        _, new_src = self.base_and_now()
+
+        def seg(name):
+            node = next(n for n in ast.parse(new_src).body if isinstance(n, ast.FunctionDef) and n.name == name)
+            return ast.get_source_segment(new_src, node)
+        keys = seg("build_identity_keys")
         self.assertIn("catalogue_text=None", keys)
         self.assertIn("is_size_only_code(product_code)", keys)
         self.assertIn("is_catalogue_title_name(product_name, catalogue_text)", keys)
-        self.assertIn("catalogue_text=None", seg(new_src, "find_existing_product"))
+        self.assertIn("catalogue_text=None", seg("find_existing_product"))
 
 
 @unittest.skipUnless(have_pipeline(), "app.catalog_pipeline is not importable in this venv (cv2 / imagehash / ...)")
