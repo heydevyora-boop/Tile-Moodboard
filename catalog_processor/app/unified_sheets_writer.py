@@ -20,8 +20,8 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from app.unified_drive_handoff import DriveResult
-from app.unified_product_master import (AuthorityError, IDX, PROTECTED_TABS, UPM_COLUMNS, UPM_TAB_NAME, build_row, project_row, FULL_IDX,
-                                        comparable, now_utc, resolve_worksheet_name, validate_row)
+from app.unified_product_master import (AuthorityError, IDX, PROTECTED_TABS, PREVIOUS_COLUMNS, UPM_COLUMNS, UPM_TAB_NAME, build_row,
+                                        project_row, FULL_IDX, comparable, now_ist, now_utc, resolve_worksheet_name, validate_row)
 from app.unified_record import UnifiedProduct
 from app.unified_staging_adapter import (DEFAULT_DELAY, DEFAULT_RETRIES, LiveWritesRefused, PermanentStagingError,
                                          SchemaError, StagingError, run_bounded)
@@ -147,6 +147,12 @@ class SheetsApiClient:
         self._values().update(spreadsheetId=self.spreadsheet_id, range=self._rng("A1"), valueInputOption="RAW",
                               body={"values": [list(cols)]}).execute()
 
+    def extend_header(self, new_cols: Sequence[str], start_index: int) -> None:
+        """Write ONLY the new trailing header cell(s) (``start_index`` = number of columns already there). Existing header
+        cells, every data row and every other tab are not touched."""
+        self._values().update(spreadsheetId=self.spreadsheet_id, range=self._rng(f"{_col_letter(start_index + 1)}1"),
+                              valueInputOption="RAW", body={"values": [list(new_cols)]}).execute()
+
     def get_rows(self) -> List[List[Any]]:
         got = self._values().get(spreadsheetId=self.spreadsheet_id, range=self._rng(f"A2:{LAST_COL}")).execute()
         return [list(r) for r in got.get("values", [])]
@@ -193,11 +199,25 @@ def check_worksheet(service: Any, spreadsheet_id: str, tab: Optional[str] = None
         return {"tab": name, "state": "empty", "header": None}
     if list(header) == UPM_COLUMNS:
         return {"tab": name, "state": "ok", "header": list(header)}
+    if list(header) == PREVIOUS_COLUMNS:       # the 34-column layout from before "Extracted At": gets ONE new header cell
+        return {"tab": name, "state": "upgradable", "header": list(header), "adds_column": UPM_COLUMNS[-1]}
     extra = [c for c in header if c not in UPM_COLUMNS]
     absent = [c for c in UPM_COLUMNS if c not in header]
     return {"tab": name, "state": "incompatible", "header": list(header),
             "unexpected_columns": extra[:10], "missing_columns": absent[:10],
             "same_columns_different_order": sorted(header) == sorted(UPM_COLUMNS)}
+
+
+def upgrade_header(service: Any, spreadsheet_id: str, tab: str) -> Dict[str, Any]:
+    """34-column header -> 35 columns by writing the single new cell at the end ("Extracted At"). Nothing else changes: not the
+    34 existing header cells, not one data row, no other tab. Anything but the exact previous header is refused."""
+    client = SheetsApiClient(service, spreadsheet_id, tab)
+    header = client.get_header()
+    if header is None or list(header) != PREVIOUS_COLUMNS:
+        return {"tab": tab, "header": "not_upgraded", "reason": "header is not the exact previous 34-column layout"}
+    client.extend_header([UPM_COLUMNS[-1]], len(PREVIOUS_COLUMNS))
+    return {"tab": tab, "header": "upgraded", "added_column": UPM_COLUMNS[-1], "position": len(UPM_COLUMNS),
+            "columns": len(UPM_COLUMNS)}
 
 
 def ensure_unified_tab(service: Any, spreadsheet_id: str, *, tab: Optional[str] = None, create: bool = False,
@@ -318,6 +338,15 @@ class UnifiedSheetsWriter:
                 rep["planned"].append({"product_id": uid, "action": "insert"})
             return rep
         header = run_bounded(self.client.get_header, retries=self.retries, delay=self.delay)
+        if header and list(header) == PREVIOUS_COLUMNS:       # 34 -> 35 columns: ONE new header cell at the end, nothing else
+            if not self.dry_run:
+                extend = getattr(self.client, "extend_header", None)
+                if extend is not None:
+                    run_bounded(extend, [UPM_COLUMNS[-1]], len(PREVIOUS_COLUMNS), retries=self.retries, delay=self.delay)
+                else:                                          # a minimal injected client: rewrite the header row (same first 34 cells)
+                    run_bounded(self.client.set_header, UPM_COLUMNS, retries=self.retries, delay=self.delay)
+            header = list(UPM_COLUMNS)
+            rep["header_upgraded"] = not self.dry_run
         if header and list(header) != UPM_COLUMNS:
             raise SchemaError(
                 "the UNIFIED_PRODUCT_MASTER header is not the current UPM-v2 layout (an older test layout is probably "
@@ -336,6 +365,12 @@ class UnifiedSheetsWriter:
             if action == "unchanged":
                 rep["unchanged"] += 1
                 continue
+            if action == "update":      # the ORIGINAL extraction time survives an update; only an empty cell is filled
+                old = existing[idx[uid] - 2]
+                kept = str(old[IDX["Extracted At"]]).strip() if len(old) > IDX["Extracted At"] else ""
+                row[IDX["Extracted At"]] = kept or now_ist()
+            else:                       # an insert is stamped at the moment it is written, one value per row
+                row[IDX["Extracted At"]] = now_ist()
             rep["planned"].append({"product_id": uid, "action": action})
             if self.dry_run:
                 rep["inserted" if action == "insert" else "updated"] += 1

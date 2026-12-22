@@ -29,7 +29,7 @@ class Setup(unittest.TestCase):
         self.assertTrue(res["created"])
         self.assertEqual(res["header"], "written")
         self.assertEqual(s.tabs[M.UPM_TAB_NAME], [M.UPM_COLUMNS])
-        self.assertEqual(len(M.UPM_COLUMNS), 34)
+        self.assertEqual(len(M.UPM_COLUMNS), 35)
         self.assertNotIn("Unified ID", s.tabs[M.UPM_TAB_NAME][0])
 
     def test_a_tab_the_owner_emptied_gets_the_header_back(self):
@@ -80,7 +80,7 @@ class Reset(unittest.TestCase):
     def test_old_55_column_tab_is_backed_up_cleared_and_gets_the_new_header(self):
         s = self.svc(self.old_layout())
         res = reset_unified_sheet(s, SID, M.UPM_TAB_NAME, backup_dir=self.tmp)
-        self.assertEqual((res["reset"], res["header"], res["old_columns"], res["old_data_rows"]), ("done", "written", 55, 2))
+        self.assertEqual((res["reset"], res["header"], res["old_columns"], res["old_data_rows"]), ("done", "written", len(M.UPM_FULL_COLUMNS), 2))
         self.assertEqual(s.tabs[M.UPM_TAB_NAME], [M.UPM_COLUMNS])
         with open(res["backup"], encoding="utf-8") as fh:
             saved = list(csv.reader(fh))

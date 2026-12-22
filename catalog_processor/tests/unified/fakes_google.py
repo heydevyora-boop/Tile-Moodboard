@@ -153,10 +153,20 @@ class _Values:
 
         def run():
             n = int(re.sub(r"[A-Z]+", "", a1))
+            col = 0                                        # like Sheets: "AI1" writes starting AT column AI, not at column A
+            for ch in re.match(r"[A-Z]+", a1).group(0):
+                col = col * 26 + (ord(ch) - 64)
+            col -= 1
             rows = self.svc.tabs[tab]
             while len(rows) < n:
                 rows.append([])
-            rows[n - 1] = list(body["values"][0])
+            cells = list(body["values"][0])
+            row = rows[n - 1]
+            if col == 0:
+                rows[n - 1] = cells
+            else:
+                row.extend([""] * (col - len(row)))
+                row[col:col + len(cells)] = cells
             return {}
         return _Exec(run)
 

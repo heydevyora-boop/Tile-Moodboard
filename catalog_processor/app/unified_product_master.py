@@ -18,7 +18,7 @@ engine's record carries that attribute; today it does not, so they are blank -- 
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from app.unified_drive_handoff import DriveResult, LINKED_STATUSES, file_id_from_url
@@ -45,9 +45,10 @@ UPM_FULL_COLUMNS: List[str] = [
     "Original Printed Dimensions", "Normalized Dimensions", "Length", "Width", "Measurement Unit",
     "Colour", "Texture", "Surface Type", "Pattern / Design", "Other Printed Attributes",
     "Metadata Status", "Field Status", "Metadata Source", "Source Reference", "Extraction Timestamp", "Schema Version",
+    "Extracted At",          # LAST on purpose: appended after the 34 existing sheet columns, never inserted in the middle
 ]
 FULL_IDX: Dict[str, int] = {c: i for i, c in enumerate(UPM_FULL_COLUMNS)}
-assert len(UPM_FULL_COLUMNS) == len(set(UPM_FULL_COLUMNS)) == 55
+assert len(UPM_FULL_COLUMNS) == len(set(UPM_FULL_COLUMNS)) == 56
 
 #: Computed internally (validation, review) but NEVER written to the Google Sheet: the owner removed these columns.
 SHEET_EXCLUDED = frozenset({
@@ -59,7 +60,11 @@ SHEET_EXCLUDED = frozenset({
 #: What the sheet shows: header, row order and every sheet-side index.
 UPM_COLUMNS: List[str] = [c for c in UPM_FULL_COLUMNS if c not in SHEET_EXCLUDED]
 IDX: Dict[str, int] = {c: i for i, c in enumerate(UPM_COLUMNS)}
-assert len(UPM_COLUMNS) == len(set(UPM_COLUMNS))
+assert len(UPM_COLUMNS) == len(set(UPM_COLUMNS)) == 35 and UPM_COLUMNS[-1] == "Extracted At"
+#: The sheet layout before "Extracted At" existed (34 columns). A tab that still has exactly this header is upgraded by
+#: adding ONE header cell at the end; nothing else in the tab is touched.
+PREVIOUS_COLUMNS: List[str] = UPM_COLUMNS[:-1]
+assert len(PREVIOUS_COLUMNS) == 34
 
 
 def project_row(full_row: Sequence[Any]) -> List[Any]:
@@ -67,7 +72,7 @@ def project_row(full_row: Sequence[Any]) -> List[Any]:
     return [full_row[FULL_IDX[c]] for c in UPM_COLUMNS]
 
 #: Excluded when deciding whether an existing row differs (a re-run must not rewrite unchanged rows).
-VOLATILE_COLUMNS = ()        # the sheet carries no timestamp column any more
+VOLATILE_COLUMNS = ("Extracted At",)     # the extraction time never makes an otherwise identical row "changed"
 
 #: The only metadata methods the engine produces (app.product_name_schema). Anything else is not engine output.
 ENGINE_METHODS = {"Text", "OCR", "Gemini", "None", "", None}
@@ -115,6 +120,17 @@ class AuthorityError(TypeError):
 
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+#: Asia/Kolkata = UTC+05:30 all year (India has no daylight saving). A fixed offset is identical to the tz database entry and,
+#: unlike ``zoneinfo``, needs no extra ``tzdata`` package on Windows.
+IST = timezone(timedelta(hours=5, minutes=30), "Asia/Kolkata")
+_IST_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+05:30$")
+
+
+def now_ist() -> str:
+    """Unambiguous ISO-8601 time in Asia/Kolkata, e.g. ``2026-12-22T14:38:25+05:30`` (the "Extracted At" column)."""
+    return datetime.now(IST).isoformat(timespec="seconds")
 
 
 def parse_dimensions(size: Optional[str]) -> Dict[str, str]:
@@ -218,6 +234,7 @@ def build_row(product: Any, *, product_id: Optional[str] = None, drive: Optional
         "Metadata Source": f"{METADATA_SOURCE}/{p.method}" if p.method not in (None, "", "None") else METADATA_SOURCE,
         "Source Reference": f"{p.pdf_name} | p{p.original_page} | {p.association_basis}",
         "Extraction Timestamp": extracted_at or now_utc(), "Schema Version": UPM_SCHEMA_VERSION,
+        "Extracted At": now_ist(),   # the writer re-stamps it at the moment of an INSERT and keeps the original on an update
     }
     return [row[c] for c in UPM_FULL_COLUMNS]       # the FULL internal row; project_row() drops what the sheet omits
 
@@ -242,6 +259,8 @@ def validate_row(row: Sequence[Any]) -> List[str]:
             p.append(f"'{c}' is not an integer")
         elif int(v) < lo:
             p.append(f"'{c}' must be >= {lo}")
+    if t("Extracted At") and not _IST_STAMP.match(t("Extracted At")):
+        p.append(f"'Extracted At' is not an Asia/Kolkata ISO-8601 time: {t('Extracted At')!r}")
     if not _SHA.match(t("Image SHA256")):
         p.append("'Image SHA256' is not a 64-char lowercase hex digest")
     status = t("Metadata Status")
@@ -273,4 +292,5 @@ def validate_row(row: Sequence[Any]) -> List[str]:
 def comparable(row: Sequence[Any]) -> List[str]:
     """Sheet row as strings, volatile columns blanked: the basis for 'is this row unchanged?'."""
     vol = {IDX[c] for c in VOLATILE_COLUMNS}
-    return ["" if (v is None or i in vol) else str(v) for i, v in enumerate(row)]
+    cells = list(row) + [""] * (len(UPM_COLUMNS) - len(row))      # a row written before a column existed is shorter, not different
+    return ["" if (v is None or i in vol) else str(v) for i, v in enumerate(cells)]

@@ -127,12 +127,12 @@ class CliPreflight(unittest.TestCase):
             O.sheet_preflight(env or {}, lambda: svc, "S" * 44)
         return buf.getvalue()
 
-    def test_missing_tab_gets_created_with_the_34_column_header_before_extraction(self):
+    def test_missing_tab_gets_created_with_the_35_column_header_before_extraction(self):
         from app import unified_product_master as M
         s = self.svc()
         out = self.run_pre(s)
         self.assertEqual(s.tabs[M.UPM_TAB_NAME], [M.UPM_COLUMNS])
-        self.assertIn("header written (34 columns)", out)
+        self.assertIn("header written (35 columns)", out)
 
     def test_old_layout_stops_the_command_before_any_extraction(self):
         from app import unified_product_master as M

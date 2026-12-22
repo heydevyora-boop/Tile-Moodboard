@@ -385,7 +385,9 @@ def _log_report(report: Dict[str, Any], collector: DriveResultCollector, recorde
     upm = pub.get("unified_product_master") or {}
     print(f"[unified-metadata] Unified rows prepared: {rows if rows is not None else upm.get('submitted')}")
     for rej in (upm.get("rejected") or [])[:3]:
-        print(f"[unified-metadata]   row rejected {rej.get('unified_id')}: {'; '.join(rej.get('reasons', []))[:200]}")
+        where = f" (page {rej['page']}, {rej['image_file']})" if rej.get("page") else ""
+        print(f"[unified-metadata]   row rejected {rej.get('record') or rej.get('unified_id')}{where}: "
+              f"{'; '.join(rej.get('reasons', []))[:200]}")
     if (upm.get("rejected") or []) and len(upm["rejected"]) > 3:
         print(f"[unified-metadata]   ... and {len(upm['rejected']) - 3} more rejected row(s) (see publish_report.json)")
     enr = pub.get("master_enrichment") or {}

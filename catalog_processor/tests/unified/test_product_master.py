@@ -24,9 +24,12 @@ class Schema(unittest.TestCase):
             "Original Printed Text"])
         self.assertNotIn("Unified ID", M.UPM_COLUMNS)        # Product ID is the only unique identifier
         self.assertNotIn("Image Index", M.UPM_COLUMNS)
-        self.assertEqual(len(M.UPM_FULL_COLUMNS), 55)        # internal validation row
-        self.assertEqual(len(M.UPM_COLUMNS), 34)             # what the sheet shows
-        self.assertEqual(len(set(M.UPM_COLUMNS)), 34)
+        self.assertEqual(len(M.UPM_FULL_COLUMNS), 56)        # internal validation row (55 + the last "Extracted At")
+        self.assertEqual(len(M.UPM_COLUMNS), 35)             # what the sheet shows: the 34 approved columns + "Extracted At" last
+        self.assertEqual(len(set(M.UPM_COLUMNS)), 35)
+        self.assertEqual(M.UPM_COLUMNS[-1], "Extracted At")
+        self.assertEqual(len(M.PREVIOUS_COLUMNS), 34)        # the existing 34 columns are exactly preserved, same order
+        self.assertEqual(M.UPM_COLUMNS[:34], M.PREVIOUS_COLUMNS)
 
     def test_owner_removed_columns_never_reach_the_sheet(self):
         gone = ["Missing Fields", "Duplicate Of", "Notes", "SKU Status", "SKU Issues", "Image Format", "Image Width",

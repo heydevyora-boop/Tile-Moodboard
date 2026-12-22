@@ -121,7 +121,7 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                 datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
             streamer = TileStreamer(hook, collector, env if env is not None else dict(os.environ), dry, sk, tile_run,
                                     running_skus, name_runner=sk.get("name_runner"))
-            try:                                   # the tab and its 55-column header are visible BEFORE the first tile
+            try:                                   # the tab and its header are visible BEFORE the first tile
                 from app.unified_product_master import resolve_worksheet_name
                 from app.unified_sheet_setup import setup_unified_sheet
                 from app.unified_sheets_writer import resolve_spreadsheet_id
@@ -176,6 +176,11 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                 streamer.begin(pdf)
             out = original_process_pdf(*a, **k)
             if pdf is not None:
+                if streamer is not None:
+                    try:
+                        streamer.reconcile_pdf()
+                    except Exception as exc:  # noqa: BLE001 -- bookkeeping only; never stops the run
+                        print(f"[unified-metadata]   reconciliation skipped ({type(exc).__name__}: {exc})")
                 if streamer is not None and streamer.covers_all_images(str(k.get("catalog_output_directory") or "")):
                     staged.add(os.path.normcase(os.path.abspath(str(pdf))))
                     print(f"[unified-metadata] {os.path.basename(str(pdf))}: all tiles handled one by one "

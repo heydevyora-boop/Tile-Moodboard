@@ -8,8 +8,8 @@ import datetime
 import os
 from typing import Any, Dict, List, Optional
 
-from app.unified_product_master import UPM_COLUMNS
-from app.unified_sheets_writer import SheetsApiClient, ensure_unified_tab
+from app.unified_product_master import PREVIOUS_COLUMNS, UPM_COLUMNS
+from app.unified_sheets_writer import SheetsApiClient, ensure_unified_tab, upgrade_header
 
 
 def ensure_header(service: Any, spreadsheet_id: str, tab: str) -> Dict[str, Any]:
@@ -20,6 +20,8 @@ def ensure_header(service: Any, spreadsheet_id: str, tab: str) -> Dict[str, Any]
         return {"tab": tab, "header": "written", "columns": len(UPM_COLUMNS)}
     if list(header) == UPM_COLUMNS:
         return {"tab": tab, "header": "already_ok", "columns": len(UPM_COLUMNS)}
+    if list(header) == PREVIOUS_COLUMNS:
+        return upgrade_header(service, spreadsheet_id, tab)      # one new cell at the end; no row, no other column touched
     return {"tab": tab, "header": "incompatible", "columns": len(header),
             "note": "an older/different header is already in this tab: nothing was changed. Clear the tab's rows, then run again."}
 
@@ -52,6 +54,10 @@ def reset_unified_sheet(service: Any, spreadsheet_id: str, tab: Optional[str] = 
     rows: List[List[Any]] = [list(r) for r in got.get("values", [])]
     if rows and list(rows[0][:len(UPM_COLUMNS)]) == UPM_COLUMNS and len(rows[0]) == len(UPM_COLUMNS):
         return {"tab": name, "reset": "not_needed", "header": "already_ok", "columns": len(UPM_COLUMNS), "rows_kept": len(rows) - 1}
+    if rows and list(rows[0]) == PREVIOUS_COLUMNS:       # only the new last column is missing: add it, NEVER clear anything
+        up = upgrade_header(service, spreadsheet_id, name)
+        return {"tab": name, "reset": "not_needed", "header": up.get("header"), "columns": len(UPM_COLUMNS),
+                "rows_kept": len(rows) - 1, "added_column": up.get("added_column")}
     backup = ""
     if rows:
         os.makedirs(backup_dir or ".", exist_ok=True)

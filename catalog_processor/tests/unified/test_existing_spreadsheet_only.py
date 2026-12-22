@@ -126,7 +126,7 @@ class SchemaGate(NoNet):
         self.assertEqual(check_worksheet(svc, SHEET, "UNIFIED_PRODUCT_MASTER")["state"], "ok")
 
     def test_wrong_or_reordered_header_is_refused_and_nothing_is_written(self):
-        for bad in (list(M.UPM_COLUMNS)[:-1], list(reversed(M.UPM_COLUMNS)), list(M.UPM_COLUMNS) + ["Extra"]):
+        for bad in (list(M.UPM_COLUMNS)[:-2], list(reversed(M.UPM_COLUMNS)), list(M.UPM_COLUMNS) + ["Extra"]):      # NOT the exact 34-column layout (that one is upgraded)
             svc = new_service()
             svc.tabs["UNIFIED_PRODUCT_MASTER"] = [bad]
             e = LiveEnv(self, svc)

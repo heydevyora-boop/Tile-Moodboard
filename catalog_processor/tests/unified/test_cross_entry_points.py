@@ -292,7 +292,8 @@ class EveryCatalogueCommand(NoNet):
                 rows = upm(c.svc)
                 self.assertEqual(len(rows), 3, r.name)
                 self.assertEqual(c.svc.tabs[M.UPM_TAB_NAME][0], M.UPM_COLUMNS)           # exact 55-column header
-                self.assertEqual(len(M.UPM_COLUMNS), 34)
+                self.assertEqual(len(M.UPM_COLUMNS), 35)          # the 34 approved columns + "Extracted At" last
+                self.assertEqual(M.UPM_COLUMNS[:34], M.PREVIOUS_COLUMNS)
                 for gone in ("Needs Review", "SKU Status", "Metadata Status", "Schema Version", "Missing Fields"):
                     self.assertNotIn(gone, c.svc.tabs[M.UPM_TAB_NAME][0])
                 _run, rep = publish_report(c.out)

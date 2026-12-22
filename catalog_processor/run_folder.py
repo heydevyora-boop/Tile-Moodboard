@@ -119,6 +119,8 @@ def check_folder(folder: str, environ=None, service_factory=None, name_runner=No
         state = chk["state"]
         result["sheet"] = state
         say({"ok": f"   OK: the tab already has the {len(UPM_COLUMNS)}-column header",
+             "upgradable": "   OK: the tab has the previous 34-column header; ONE column ('Extracted At') is added at the end at the start "
+                           "of the run (no row is changed or cleared)",
              "empty": f"   OK: the tab is empty; the header ({len(UPM_COLUMNS)} columns) is written at the start of the run",
              "missing": "   OK: the tab does not exist yet; it is created at the start of the run",
              "incompatible": "   PROBLEM: the tab holds an OLDER layout -> run:  python run_folder.py --reset-sheet"}[state])

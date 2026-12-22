@@ -29,6 +29,7 @@ class TileStreamer:
         self.done: Set[Tuple[int, int]] = set()
         self.failed = 0
         self.held = 0
+        self.outcomes: List[Dict[str, Any]] = []          # one entry per approved image that reached Drive (for the reconciliation)
         self._svc: Any = None
         factory = self.kw.get("service_factory")
         if factory is not None:                       # one Sheets service for the whole run, not one per tile
@@ -42,6 +43,7 @@ class TileStreamer:
         self.pdf = str(pdf_path)
         self.profile = self.hook.select_profile(str(self.pdf))
         self.pages, self.done, self.failed, self.held = {}, set(), 0, 0
+        self.outcomes = []
         self.blocked = ""
         if self.profile is None:
             say(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile, per-tile publishing skipped")
@@ -121,23 +123,63 @@ class TileStreamer:
             wrote = int(u.get("inserted", 0)) + int(u.get("updated", 0)) + int(u.get("unchanged", 0))
             held = u.get("rejected") or []
             where = f"p{page} {os.path.basename(self.pdf)}"
+            named = next((pr.product_name for pr in products if pr.product_name), None)
+            overlap = None
+            try:
+                overlap = round(max([h.best_overlap(img, r.get("bbox")) for r in self._names_for_page(page)] or [0.0]), 3)
+            except Exception:  # noqa: BLE001 -- diagnostics only
+                pass
+            page_names = sorted({r.get("product_name") for r in self._names_for_page(page) if r.get("product_name")})
+            out = {"page": page, "image_index": idx, "image_file": image["filename"], "product_id": product_id, "drive": True,
+                   "product_name": named, "best_overlap": overlap, "page_names": page_names, "reasons": []}
             if wrote and not u.get("errors") and not u.get("error"):
+                self.outcomes.append(dict(out, status="written"))
                 say(f"[unified-metadata] tile {where} -> UNIFIED_PRODUCT_MASTER written ({product_id})")
                 self.done.add((page, idx))
                 return True
             if held and not u.get("errors") and not u.get("error") and not wrote:
                 why = "; ".join(sorted({r for x in held for r in x.get("reasons", [])}))[:200]
+                self.outcomes.append(dict(out, status="held", reasons=sorted({r for x in held for r in x.get("reasons", [])})))
                 say(f"[unified-metadata] tile {where} HELD BACK (not written, image stays in Drive): {why}")
                 self.held += 1
                 self.done.add((page, idx))          # a decided outcome: the end-of-PDF backfill would reach the same answer
                 return False
             say(f"[unified-metadata] tile {where} NOT written ({rep.get('publish_status')}); retried when the PDF ends")
+            self.outcomes.append(dict(out, status="failed", reasons=[f"publish status {rep.get('publish_status')}"]))
             self.failed += 1
             return False
         except Exception as exc:  # noqa: BLE001 -- never stops the extraction; the end-of-PDF backfill retries it
+            self.outcomes.append({"page": locals().get("page"), "image_index": locals().get("idx"), "drive": True,
+                                  "image_file": (image or {}).get("filename"), "product_id": product_id, "status": "failed",
+                                  "reasons": [f"{type(exc).__name__}: {exc}"]})
             self.failed += 1
             say(f"[unified-metadata] tile publish failed ({type(exc).__name__}: {exc}); will be retried when the PDF ends")
             return False
+
+    def reconcile_pdf(self) -> Optional[Dict[str, Any]]:
+        """After a PDF: every approved Drive upload <-> a published row, every printed product <-> an approved image. Prints the
+        result, writes reconciliation.json next to the run's names/, never raises and never writes to Google."""
+        if self.pdf is None or self.profile is None:
+            return None
+        from app.unified_reconcile import format_report, reconcile, write_report
+        records = None
+        if not self.blocked:
+            try:                                            # ONE local text pass over the whole PDF (no Gemini, no Google)
+                runner = self.name_runner
+                if runner is None:
+                    from app.product_name_backfill import run_catalog as runner
+                stem = os.path.splitext(os.path.basename(self.pdf))[0].strip()
+                allow_full = str(self.env.get(self.hook.ENV_ALLOW_FULL, "")).strip().lower() in self.hook._TRUE
+                res = runner(self.pdf, self.profile, os.path.join(self.run_dir, stem, "names_all"), pages=None,
+                             use_gemini=False, allow_full=allow_full)
+                records = [r.to_dict() for r in res["records"]]
+            except Exception as exc:  # noqa: BLE001
+                say(f"[unified-metadata]   reconciliation could not read the printed names ({type(exc).__name__}: {exc})")
+        rep = reconcile(os.path.basename(self.pdf), self.outcomes, records)
+        for line in format_report(rep):
+            say(line)
+        write_report(rep, os.path.join(self.run_dir, os.path.splitext(os.path.basename(self.pdf))[0].strip()))
+        return rep
 
     def covers_all_images(self, catalog_dir: str) -> bool:
         """True only if every image the extractor recorded for this PDF was already published tile by tile."""
