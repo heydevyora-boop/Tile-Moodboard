@@ -75,15 +75,83 @@ def legacy_master_suppressed(module: Any, kind: str, counter: Dict[str, int]) ->
             setattr(module, name, fn)
 
 
+class _PreflightOwnsHeader(Exception):
+    """Internal: skip the streamer's own header set-up because the command-line route already did it (sheet_preflight)."""
+
+
+_CLI_PUBLISHABLE = ("DRIVE_UPLOADED", "COMPLETE")
+
+
+def cli_product_event(streamer: Any, collector: DriveResultCollector, record: Any) -> None:
+    """One finished product of the command-line extractor (its per-product sheet record, written right after its Drive upload):
+    publish THAT product to UNIFIED_PRODUCT_MASTER now, before the extractor starts the next one. Never raises into the extractor."""
+    try:
+        if not isinstance(record, dict):
+            return
+        url, pid, src = str(record.get("drive_url") or ""), str(record.get("product_id") or ""), str(record.get("source_image") or "")
+        if not (url and pid and src and record.get("status") in _CLI_PUBLISHABLE and os.path.isfile(src)):
+            return                                        # rejected / duplicate / failed upload: no Drive URL, no row
+        if src in streamer.sources_seen:                  # several products cut from ONE source image cannot be told apart by
+            streamer.multi.add(src)                       # page geometry: the end-of-PDF stage decides (no URL is guessed)
+            return
+        streamer.sources_seen.add(src)
+        w, h = _size(src)
+        image = {"path": src, "filename": os.path.basename(src), "page": int(record["page"]),
+                 "image_index": int(record["image_index"]), "image_type": record.get("image_type", ""), "width": w, "height": h}
+        uploaded = {"id": file_id_from_url(url), "webViewLink": url}
+        collector.record(pid, image, uploaded)            # the actual Drive result is kept: a failed publish is retried without re-upload
+        streamer.tile(pid, image, uploaded)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[unified-metadata] product publish failed ({type(exc).__name__}: {exc}); it is retried when the PDF ends")
+
+
+@contextlib.contextmanager
+def cli_product_listener(module: Any, streamer: Any, collector: DriveResultCollector) -> Iterator[None]:
+    """Wrap the extractor's per-product sheet writer (whatever it currently is: the legacy writer or its suppressed no-op) so that
+    every finished product is also published to UNIFIED_PRODUCT_MASTER at that moment. Restored on exit."""
+    original = getattr(module, "_append_sheet_record", None)
+    if original is None:
+        yield
+        return
+
+    def wrapped(record: Any, *a: Any, **k: Any) -> Any:
+        out = original(record, *a, **k)                    # the extractor's own behaviour first, unchanged
+        cli_product_event(streamer, collector, record)
+        return out
+    module._append_sheet_record = wrapped
+    try:
+        yield
+    finally:
+        module._append_sheet_record = original
+
+
+def cli_results_all_streamed(result: Any, streamer: Any) -> bool:
+    """True only when every approved+uploaded product of the extractor's result was handled one by one (nothing left for the
+    end-of-PDF stage): no shared source image, no failed publish."""
+    if streamer is None or streamer.failed or streamer.multi or not isinstance(result, (list, tuple)):
+        return False
+    keys = set()
+    for r in result:
+        if isinstance(r, dict) and r.get("status") == COMPLETE and r.get("source_image"):
+            try:
+                keys.add((int(r["page"]), int(r["image_index"])))
+            except (TypeError, ValueError, KeyError):
+                return False
+    return bool(keys) and keys <= streamer.done
+
+
 def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, str]] = None, listener_module: Any = None,
                      boundary_module: Any = None, boundary_kind: str = "usb",
                      prepare_stage: Optional[Callable[[Any, DriveResultCollector, bool], Optional[Dict[str, Any]]]] = None,
                      can_stage_after_failure: bool = True, incremental: bool = False,
-                     tile_stream: bool = False, preflight: Optional[Callable[[], None]] = None) -> Any:
+                     tile_stream: bool = False, preflight: Optional[Callable[[], None]] = None,
+                     record_stream: Optional[Callable[[], Dict[str, Any]]] = None, stream_pdf: Optional[str] = None) -> Any:
     """Run ONE legacy extraction under the unified workflow and return the legacy result unchanged.
 
     * flag off  -> ``legacy_call()`` and nothing else (a DISABLED notice says so).
     * dry-run   -> the legacy call runs with every Drive/Sheets/backend/DB/registry write replaced (``boundary_module``).
+    * ``record_stream`` (command-line route): each finished product is published to UNIFIED_PRODUCT_MASTER the moment the extractor
+      hands over its per-product record (right after its Drive upload), exactly like the per-tile USB route.
     * after the call (also after Ctrl+C / a crash) ``prepare_stage(result, collector, dry)`` supplies the pdfs, output root and
       image/Drive providers; the metadata engine, association, SKU, validation and publish stages then run once.
     """
@@ -109,11 +177,13 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
     running_skus: Dict[str, Any] = {}       # SKUs accepted so far: later catalogues are collision-checked against them
 
     streamer: Any = None
-    if (tile_stream and incremental and not dry and prepare_stage is not None and listener_module is not None
-            and can_stage_after_failure):          # never import the legacy module just to set streaming up
+    cli_stream = bool(record_stream is not None and stream_pdf and not dry and boundary_module is not None
+                      and boundary_kind == "cli")
+    if cli_stream or (tile_stream and incremental and not dry and prepare_stage is not None and listener_module is not None
+                      and can_stage_after_failure):          # never import the legacy module just to set streaming up
         try:
             from app.unified_tile_stream import TileStreamer
-            sk = dict(prepare_stage(None, collector, dry))
+            sk = dict(record_stream() if cli_stream else prepare_stage(None, collector, dry))
             sk.pop("pdfs", None)
             out_root = sk.pop("output_root")
             import datetime
@@ -121,7 +191,11 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                 datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
             streamer = TileStreamer(hook, collector, env if env is not None else dict(os.environ), dry, sk, tile_run,
                                     running_skus, name_runner=sk.get("name_runner"))
+            if cli_stream:
+                streamer.begin(stream_pdf)         # the PDF being extracted: profile, page cap, names cache
             try:                                   # the tab and its header are visible BEFORE the first tile
+                if preflight is not None:
+                    raise _PreflightOwnsHeader()   # the command-line route prepares the header itself (below)
                 from app.unified_product_master import resolve_worksheet_name
                 from app.unified_sheet_setup import setup_unified_sheet
                 from app.unified_sheets_writer import resolve_spreadsheet_id
@@ -140,6 +214,8 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
                             f"[unified-metadata] STOPPED before extraction: the {res['tab']} tab still has an older layout, so no row "
                             "could be written. Fix it once with:  python run_folder.py --reset-sheet   (saves a CSV backup first, "
                             "touches only this tab), then run the same command again.")
+            except _PreflightOwnsHeader:
+                pass
             except Exception as exc:  # noqa: BLE001 -- the run goes on; the first publish repeats the same check
                 print(f"[unified-metadata] sheet header setup skipped ({type(exc).__name__}: {exc})")
             print("[unified-metadata] per-tile publishing ON: every tile goes to UNIFIED_PRODUCT_MASTER right after its upload")
@@ -191,16 +267,22 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
         wrapped_target.process_pdf = process_pdf_then_publish
     master_skipped: Dict[str, int] = {}
     result, interrupted = None, None
+
+    def run_legacy() -> Any:
+        if streamer is not None and cli_stream:
+            with cli_product_listener(boundary_module, streamer, collector):
+                return legacy_call()                                # each finished product is published inside this call
+        return legacy_call()
     try:
         if dry and boundary_module is not None:
             from app.unified_dry_run import dry_run_boundaries      # true dry-run: external writes replaced
             with dry_run_boundaries(boundary_module, recorder, boundary_kind):
-                result = legacy_call()                              # the ONE extraction run
+                result = run_legacy()                               # the ONE extraction run
         elif boundary_module is not None and not legacy_master_writes_allowed(env):
             with legacy_master_suppressed(boundary_module, boundary_kind, master_skipped):
-                result = legacy_call()                              # live: Drive + images as before, NO legacy MASTER rows
+                result = run_legacy()                               # live: Drive + images as before, NO legacy MASTER rows
         else:
-            result = legacy_call()                                  # the ONE extraction run (live legacy writes)
+            result = run_legacy()                                   # the ONE extraction run (live legacy writes)
     except BaseException as exc:  # noqa: BLE001 -- Ctrl+C / crash: publish what finished, then re-raise unchanged
         interrupted = exc
     finally:
@@ -208,6 +290,15 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
             wrapped_target.process_pdf = original_process_pdf
         if listener_module is not None:
             listener_module.DRIVE_UPLOAD_LISTENER = previous
+    if streamer is not None and cli_stream:
+        try:
+            streamer.reconcile_pdf()
+        except Exception as exc:  # noqa: BLE001 -- bookkeeping only
+            print(f"[unified-metadata]   reconciliation skipped ({type(exc).__name__}: {exc})")
+        if cli_results_all_streamed(result, streamer):
+            staged.add(os.path.normcase(os.path.abspath(str(stream_pdf))))
+            print(f"[unified-metadata] {os.path.basename(str(stream_pdf))}: all products were published one by one "
+                  f"({len(streamer.done) - streamer.held} written, {streamer.held} held back: no printed Product Name)")
     if master_skipped:
         print(f"[unified-metadata] legacy MASTER tab: {sum(master_skipped.values())} extractor row(s) NOT written "
               f"(UNIFIED_PRODUCT_MASTER is the only destination; set {ENV_LEGACY_MASTER_WRITES}=true to restore them)")
@@ -407,6 +498,23 @@ def process_catalog_with_unified(pdf_path, output_root="output", *, legacy: Opti
         sync_local_registries(pdf, boundary_module, env, output_root)
         return legacy(pdf_path=pdf_path, output_root=output_root)
 
-    return run_unified_flow(extract, env=env,
+    def stream_setup() -> Dict[str, Any]:
+        kw = dict(kwargs)
+        kw.setdefault("service_factory", None)
+        if kw["service_factory"] is None:
+            from app.google_services import get_sheets_service          # the existing Google authentication path
+            kw["service_factory"] = get_sheets_service
+        try:
+            from app.catalog_pipeline import get_source_hierarchy
+            from pathlib import Path
+            brand = str(get_source_hierarchy(Path(pdf)).get("brand_name") or "")
+        except Exception:  # noqa: BLE001
+            brand = ""
+        if brand:
+            kw["brand_fn"] = lambda _pdf: brand
+        kw["output_root"] = str(output_root)
+        return kw
+
+    return run_unified_flow(extract, env=env, record_stream=stream_setup, stream_pdf=pdf,
                             boundary_module=boundary_module, boundary_kind="cli", prepare_stage=prepare,
                             preflight=lambda: sheet_preflight(env, kwargs.get("service_factory"), kwargs.get("spreadsheet_id")))

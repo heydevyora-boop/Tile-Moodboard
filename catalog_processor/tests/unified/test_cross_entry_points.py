@@ -268,10 +268,15 @@ ROUTES = (UsbRoute, UsbPipelineModeRoute, RunCatalogRoute, RunAllRoute)
 
 
 def publish_report(out):
+    """The newest staging run that holds a publish_report.json, or (None, None) when every product was published one by one
+    (a streamed catalogue needs no end-of-PDF publish stage)."""
     base = os.path.join(out, "_unified_staging")
-    run = os.path.join(base, sorted(os.listdir(base))[-1])
-    with open(os.path.join(run, "publish_report.json"), encoding="utf-8") as fh:
-        return run, json.load(fh)
+    for name in sorted(os.listdir(base), reverse=True):
+        path = os.path.join(base, name, "publish_report.json")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                return os.path.join(base, name), json.load(fh)
+    return None, None
 
 
 SKU_RE = re.compile(r"^SE-ORA-UN-1200X1800-[A-Z]{2,4}(-[A-Z]{2,4})?$")
@@ -297,9 +302,13 @@ class EveryCatalogueCommand(NoNet):
                 for gone in ("Needs Review", "SKU Status", "Metadata Status", "Schema Version", "Missing Fields"):
                     self.assertNotIn(gone, c.svc.tabs[M.UPM_TAB_NAME][0])
                 _run, rep = publish_report(c.out)
-                self.assertEqual(rep["worksheet"], M.UPM_TAB_NAME)
-                self.assertEqual(rep["publish_status"], "SUCCESS", r.name)
-                self.assertFalse(rep["spreadsheet"]["creates_spreadsheet"])
+                if rep is None:                                                          # published product by product
+                    self.assertEqual(c.log.count("-> UNIFIED_PRODUCT_MASTER written"), 3, r.name)
+                    self.assertIn("published one by one", c.log)
+                else:
+                    self.assertEqual(rep["worksheet"], M.UPM_TAB_NAME)
+                    self.assertEqual(rep["publish_status"], "SUCCESS", r.name)
+                    self.assertFalse(rep["spreadsheet"]["creates_spreadsheet"])
                 self.assertFalse([x for x in c.svc.calls if x[0] == "SPREADSHEET_CREATE"], r.name)
                 self.assertIn("Target worksheet: UNIFIED_PRODUCT_MASTER", c.log)
 

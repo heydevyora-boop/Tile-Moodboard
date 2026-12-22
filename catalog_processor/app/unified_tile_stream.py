@@ -29,6 +29,8 @@ class TileStreamer:
         self.done: Set[Tuple[int, int]] = set()
         self.failed = 0
         self.held = 0
+        self.sources_seen: Set[str] = set()               # command-line route: source images already published from
+        self.multi: Set[str] = set()                      # ... and those a second product was cut from (left to the PDF-end stage)
         self.outcomes: List[Dict[str, Any]] = []          # one entry per approved image that reached Drive (for the reconciliation)
         self._svc: Any = None
         factory = self.kw.get("service_factory")
@@ -43,6 +45,7 @@ class TileStreamer:
         self.pdf = str(pdf_path)
         self.profile = self.hook.select_profile(str(self.pdf))
         self.pages, self.done, self.failed, self.held = {}, set(), 0, 0
+        self.sources_seen, self.multi = set(), set()
         self.outcomes = []
         self.blocked = ""
         if self.profile is None:
