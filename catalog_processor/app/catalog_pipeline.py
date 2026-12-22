@@ -431,6 +431,21 @@ def _load_json_file(file_path):
     return {}
 
 
+def _json_default(value):
+    """json.dump fallback: numpy scalars (int64/float32/bool_) -> plain Python numbers; anything else -> text.
+    Without it one numpy value (e.g. a page index) made every finished product fail with
+    'Object of type int64 is not JSON serializable' AFTER its Drive upload, so it never reached the sheet."""
+    item = getattr(value, "item", None)
+    if callable(item):
+        try:
+            return item()
+        except (TypeError, ValueError):
+            pass
+    if isinstance(value, (set, frozenset, tuple)):
+        return list(value)
+    return str(value)
+
+
 def _save_json_file(file_path, data):
     """Atomically save a JSON registry."""
     file_path = Path(file_path)
@@ -451,7 +466,8 @@ def _save_json_file(file_path, data):
             data,
             file,
             indent=4,
-            ensure_ascii=False
+            ensure_ascii=False,
+            default=_json_default
         )
 
     temporary_file.replace(file_path)
@@ -1912,7 +1928,7 @@ def _upload_catalog_source_manifest(
     }
 
     manifest_path.write_text(
-        json.dumps(manifest, indent=4, ensure_ascii=False),
+        json.dumps(manifest, indent=4, ensure_ascii=False, default=_json_default),
         encoding="utf-8"
     )
 
@@ -2365,7 +2381,8 @@ def _append_source_reference(
         json.dumps(
             source_reference_registry,
             indent=4,
-            ensure_ascii=False
+            ensure_ascii=False,
+            default=_json_default
         ),
         encoding="utf-8"
     )
@@ -4906,7 +4923,8 @@ def save_report(
         json.dumps(
             results,
             indent=4,
-            ensure_ascii=False
+            ensure_ascii=False,
+            default=_json_default
         ),
         encoding="utf-8"
     )

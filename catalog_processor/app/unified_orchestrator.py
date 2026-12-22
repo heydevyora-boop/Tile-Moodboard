@@ -370,7 +370,12 @@ def sync_local_registries(pdf: str, module: Any, env: Optional[Dict[str, str]], 
         factory = getattr(module, "_get_cached_drive_service", None)
         if factory is None:
             from app.google_services import get_drive_service as factory
-        sync_registries(pdf, files, factory, str(output_root))
+        rep = sync_registries(pdf, files, factory, str(output_root))
+        if rep.get("checked") and not rep.get("forgotten_products"):
+            print(f"[unified-metadata] registry sync {os.path.basename(pdf)}: {rep['checked']} registered product(s) checked, "
+                  f"{rep['checked'] - rep.get('kept_unknown', 0)} still in Drive"
+                  + (f", {rep['kept_unknown']} could not be checked (kept)" if rep.get("kept_unknown") else "")
+                  + " -> nothing forgotten; images already in Drive are treated as duplicates")
     except Exception as exc:  # noqa: BLE001 -- the extraction itself always runs
         print(f"[unified-metadata] registry sync skipped ({type(exc).__name__}: {exc})")
 

@@ -94,8 +94,14 @@ class OnlyTheOutputBoundariesChanged(unittest.TestCase):
         old = {n.name: ast.dump(n) for n in ast.parse(out.stdout).body if isinstance(n, ast.FunctionDef)}
         new = {n.name: ast.dump(n) for n in ast.parse((CP / "app" / "catalog_pipeline.py").read_text(encoding="utf-8")).body
                if isinstance(n, ast.FunctionDef)}
-        self.assertEqual(set(old), set(new))
-        self.assertEqual(sorted(k for k in old if old[k] != new[k]), ["_append_sheet_record", "save_report"])
+        # one numpy-safe JSON fallback was added (a numpy int64 page index made every finished product fail after its Drive upload)
+        self.assertEqual(set(new) - set(old), {"_json_default"})
+        self.assertEqual(set(old) - set(new), set())
+        self.assertEqual(sorted(k for k in old if old[k] != new[k]),
+                         ["_append_sheet_record", "_append_source_reference", "_save_json_file", "_upload_catalog_source_manifest",
+                          "save_report"])
+        for name in ("_save_json_file", "_append_source_reference", "_upload_catalog_source_manifest", "save_report"):
+            self.assertIn("_json_default", new[name], name)       # the ONLY change in those four: json writers take default=_json_default
 
 
 @unittest.skipUnless(have_pipeline(), "app.catalog_pipeline is not importable in this venv (cv2 / imagehash / ...)")

@@ -143,3 +143,28 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NumpyValuesInRegistries(unittest.TestCase):
+    """'Sheets ERROR: Object of type int64 is not JSON serializable' made every finished product fail after its Drive upload."""
+
+    def test_registry_writers_accept_numpy_numbers(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy not installed")
+        from tests.unified.fakes_google import forget_new_google_modules
+        forget_new_google_modules(self)                    # importing the pipeline loads Google modules: undo for the 'no Google' tests
+        try:
+            import app.catalog_pipeline as cp
+        except ImportError:
+            self.skipTest("app.catalog_pipeline is not importable in this venv")
+        data = {"page": np.int64(15), "score": np.float32(0.5), "ok": np.bool_(True), "ids": {1, 2}, "n": [np.int64(3)]}
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.json")
+            cp._save_json_file(p, data)
+            back = json.load(open(p))
+            self.assertEqual((back["page"], back["ok"], back["n"]), (15, True, [3]))
+            self.assertAlmostEqual(back["score"], 0.5)
+            self.assertEqual(sorted(back["ids"]), [1, 2])
+            self.assertEqual(json.dumps(data, default=cp._json_default).count("15"), 1)
