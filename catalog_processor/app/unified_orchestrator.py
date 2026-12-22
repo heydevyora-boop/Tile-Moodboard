@@ -353,6 +353,28 @@ def missing_dependency_message(exc: BaseException) -> str:
             "  (run it in the SAME terminal/virtual environment you start this command from, then run the command again)\n")
 
 
+def sync_local_registries(pdf: str, module: Any, env: Optional[Dict[str, str]], output_root: Any) -> None:
+    """Live runs only: forget registry entries whose Drive file was deleted, so a re-run extracts them again instead of calling them
+    duplicates (see app/unified_registry_sync.py). Never raises; UNIFIED_REGISTRY_SYNC=false switches it off."""
+    e_ = env if env is not None else os.environ
+    if str(e_.get("UNIFIED_REGISTRY_SYNC", "true")).strip().lower() in ("0", "false", "no", "off"):
+        return
+    try:
+        from app import unified_usb_hook as hook
+        if not hook.flag_enabled(e_) or hook.dry_run_enabled(e_) or module is None or not hasattr(module, "SOURCE_HASH_REGISTRY_FILE"):
+            return
+        from app.unified_registry_sync import sync_registries
+        files = {"product": str(module.PRODUCT_REGISTRY_FILE), "source": str(module.SOURCE_HASH_REGISTRY_FILE),
+                 "visual": str(module.DUPLICATE_REGISTRY_FILE), "old_visual": str(module.OLD_DUPLICATE_REGISTRY_FILE),
+                 "folders": str(module.DRIVE_FOLDER_REGISTRY_FILE)}
+        factory = getattr(module, "_get_cached_drive_service", None)
+        if factory is None:
+            from app.google_services import get_drive_service as factory
+        sync_registries(pdf, files, factory, str(output_root))
+    except Exception as exc:  # noqa: BLE001 -- the extraction itself always runs
+        print(f"[unified-metadata] registry sync skipped ({type(exc).__name__}: {exc})")
+
+
 def process_catalog_with_unified(pdf_path, output_root="output", *, legacy: Optional[Callable] = None,
                                  env: Optional[Dict[str, str]] = None, boundary_module: Any = None, **kwargs) -> Any:
     """Drop-in replacement for ``app.catalog_pipeline.process_catalog`` (same arguments, same return value)."""
@@ -376,6 +398,10 @@ def process_catalog_with_unified(pdf_path, output_root="output", *, legacy: Opti
             kwargs["service_factory"] = get_sheets_service
         return {"pdfs": [pdf], "output_root": str(output_root), **extra, **kwargs}
 
-    return run_unified_flow(lambda: legacy(pdf_path=pdf_path, output_root=output_root), env=env,
+    def extract() -> Any:
+        sync_local_registries(pdf, boundary_module, env, output_root)
+        return legacy(pdf_path=pdf_path, output_root=output_root)
+
+    return run_unified_flow(extract, env=env,
                             boundary_module=boundary_module, boundary_kind="cli", prepare_stage=prepare,
                             preflight=lambda: sheet_preflight(env, kwargs.get("service_factory"), kwargs.get("spreadsheet_id")))
