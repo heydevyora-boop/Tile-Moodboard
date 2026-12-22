@@ -8,6 +8,8 @@
                                                   in the existing spreadsheet (no extraction, no data rows)
     python run_folder.py --check "D:\\Seron"  -> READ-ONLY diagnosis (seconds): switches, sheet tab state, profile + number of product
                                                   names the engine finds per PDF. Run it first when the tab stays empty.
+    python run_folder.py --sample "D:\\Seron"   -> for every PDF without a verified profile: a small trimmed copy (first pages + the most
+                                                  product-like pages + last page) in output/profile_samples/, to build its profile from
     python run_folder.py --reset-sheet        -> ONLY when that tab still holds an OLDER layout: saves a local CSV backup, clears
                                                   that one tab and writes the 34-column header (asks YES first; --yes skips)
     python run_folder.py --live "D:\\Seron"      -> real run: Drive upload + rows into UNIFIED_PRODUCT_MASTER (existing
@@ -199,6 +201,42 @@ def check_folder(folder: str, environ=None, service_factory=None, name_runner=No
     return result
 
 
+def pick_sample_pages(page_scores, total, head=8, extra=8):
+    """Pages for a profile-building sample: the first ``head`` pages (cover, brand/collection text, first products), the last
+    page (legal/footer text) and the ``extra`` most product-like pages of the rest (most images + printed sizes)."""
+    keep = set(range(min(head, total))) | {total - 1}
+    rest = sorted((i for i in range(total) if i not in keep), key=lambda i: -page_scores[i])[:extra]
+    return sorted(keep | set(rest))
+
+
+def make_samples(folder: str, out_dir: str, say=print) -> list:
+    """--sample: for every PDF WITHOUT a verified profile write a small trimmed copy (same pages, same layout, much smaller) that
+    can be sent for building its profile. Read-only on the originals; nothing is uploaded anywhere."""
+    import re
+    import pymupdf
+    from app.unified_profile_match import match_profile
+    os.makedirs(out_dir, exist_ok=True)
+    made = []
+    for pdf in sorted(os.path.join(r, f) for r, _d, fs in os.walk(folder) for f in fs if f.lower().endswith(".pdf")):
+        if match_profile(pdf)["profile"] is not None:
+            continue
+        with pymupdf.open(pdf) as src:
+            n = len(src)
+            scores = [len(src[i].get_image_info()) + 3 * len(re.findall(r"\d{2,4}\s*[xX×]\s*\d{2,4}", src[i].get_text())) for i in range(n)]
+            pages = pick_sample_pages(scores, n)
+            dst = pymupdf.open()
+            for i in pages:
+                dst.insert_pdf(src, from_page=i, to_page=i)
+            stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(pdf))[0]).strip("_")
+            path = os.path.join(out_dir, f"{stem}__sample.pdf")
+            dst.save(path, garbage=4, deflate=True)
+            dst.close()
+        made.append({"pdf": os.path.basename(pdf), "sample": path, "pages": [p + 1 for p in pages], "mb": round(os.path.getsize(path) / 1e6, 1)})
+        say(f"   {os.path.basename(pdf)}: {len(pages)} of {n} pages -> {made[-1]['mb']} MB  (original pages {made[-1]['pages']})")
+    say(f"   {len(made)} sample(s), {round(sum(m['mb'] for m in made), 1)} MB in total: {out_dir}")
+    return made
+
+
 def reset_sheet(assume_yes: bool = False, ask=input) -> None:
     """--reset-sheet: clears ONLY the UNIFIED_PRODUCT_MASTER tab (after saving a local CSV backup) and writes the current
     34-column header. Needed once when the tab still holds an older layout. Asks for YES first."""
@@ -229,6 +267,10 @@ def main(argv=None) -> None:
     from app.console_utf8 import ensure_utf8_console
     ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
     args = sys.argv if argv is None else argv
+    if "--sample" in args:
+        rest = [a for a in args if a != "--sample"]
+        make_samples(resolve_folder(rest), os.path.join(os.path.dirname(os.path.abspath(__file__)), "output", "profile_samples"))
+        return
     if "--check" in args:
         rest = [a for a in args if a != "--check"]
         try:

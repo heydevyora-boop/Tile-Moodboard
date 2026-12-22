@@ -68,5 +68,32 @@ class Check(unittest.TestCase):
         self.assertIn("NO names would be read", text)
 
 
+class Samples(unittest.TestCase):
+    def test_pick_pages_keeps_head_last_and_the_most_product_like(self):
+        scores = [0] * 40
+        scores[20], scores[25], scores[30] = 9, 7, 5
+        got = R.pick_sample_pages(scores, 40, head=3, extra=2)
+        self.assertEqual(got, [0, 1, 2, 20, 25, 39])
+
+    def test_sample_is_made_only_for_unsupported_pdfs_and_originals_are_untouched(self):
+        try:
+            import pymupdf
+        except ImportError:
+            self.skipTest("pymupdf not installed")
+        d, out = tempfile.mkdtemp(), tempfile.mkdtemp()
+        doc = pymupdf.open()
+        for i in range(30):
+            doc.new_page().insert_text((50, 60), f"Unknown brand page {i} 1200x1800")
+        p = os.path.join(d, "Mystery Catalogue.pdf")
+        doc.save(p); doc.close()
+        size = os.path.getsize(p)
+        lines = []
+        made = R.make_samples(d, out, say=lines.append)
+        self.assertEqual(len(made), 1)
+        with pymupdf.open(made[0]["sample"]) as s:
+            self.assertEqual(len(s), 17)                                   # 8 head + 8 best + last
+        self.assertEqual(os.path.getsize(p), size)
+
+
 if __name__ == "__main__":
     unittest.main()
