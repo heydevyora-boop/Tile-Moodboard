@@ -375,14 +375,23 @@ class EveryCatalogueCommand(NoNet):
                     self.assertRegex(d["Product Code / SKU"], SKU_RE)
 
     # 8 ------------------------------------------------------------------------------------
-    def test_unsupported_catalogue_keeps_images_and_gets_no_invented_metadata(self):
+    def test_unsupported_catalogue_publishes_the_extractor_reading_and_invents_nothing(self):
+        """A catalogue no profile describes (ADICON, BR Ceramics, ...) must still reach UNIFIED_PRODUCT_MASTER: its images go to
+        Drive as before, and each row carries the name the IMAGE EXTRACTOR read off that page, marked as the extractor's. The
+        engine still guesses no profile and invents no other text."""
         for r in self.each():
             with self.subTest(route=r.name):
-                c = r.run(dry=False, pdf=OTHER_PDF)
+                with mock.patch("tests.unified.test_publish_flow.EXTRACTOR_NAME", GUESS[0]):
+                    c = r.run(dry=False, pdf=OTHER_PDF)
                 rows = upm(c.svc)
-                # a catalogue without a profile has no printed product names: its images are still extracted and uploaded
-                # to Drive, but NO nameless row is written to UNIFIED_PRODUCT_MASTER and nothing is invented.
-                self.assertEqual(rows, [], f"{r.name}: no nameless rows may be written")
+                self.assertTrue(rows, f"{r.name}: an unsupported catalogue must not publish nothing")
+                for row in rows:
+                    self.assertEqual(row["Product Name"], GUESS[0])          # what the extractor read, not a guess of ours
+                    self.assertEqual(row["Method"], "extractor")
+                    self.assertEqual(row["Verification Status"], "needs_review")
+                    self.assertIn("name_read_by_image_extractor", str(row["Flags"]))
+                    for blank in ("Collection", "Thickness", "Finish", "Colour / Variant", "Series", "Product Code / SKU"):
+                        self.assertEqual(str(row[blank]).strip(), "", f"{r.name}: {blank} must stay empty, nothing is invented")
                 self.assertNotIn("ORACLE", json.dumps(c.svc.tabs.get("UNIFIED_PRODUCT_MASTER", [])))
                 self.assertFalse(c.names_calls, f"{r.name}: UME must not guess a profile for an unknown catalogue")
 

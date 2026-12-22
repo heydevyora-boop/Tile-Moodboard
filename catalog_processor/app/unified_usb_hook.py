@@ -201,6 +201,16 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
             "page_scope": scope}
 
 
+def extractor_names_allowed(env: Optional[Dict[str, str]] = None) -> bool:
+    """Whether a catalogue with no profile may publish the Product Name the image extractor read (default yes).
+
+    UNIFIED_EXTRACTOR_NAMES=false restores the stricter behaviour: only a name the engine itself read is ever written, and a
+    catalogue with no profile keeps its images in Drive without a row.
+    """
+    e = os.environ if env is None else env
+    return str(e.get("UNIFIED_EXTRACTOR_NAMES", "true")).strip().lower() not in ("0", "false", "no", "off")
+
+
 def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float, *, out_root: Optional[str] = None,
                         env: Optional[Dict[str, str]] = None, name_runner: Optional[Callable] = None,
                         product_id_fn: Optional[Callable[[str, int], str]] = None,   # (pdf_path, image_index) -> legacy Product ID
@@ -211,7 +221,8 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
                         backend_sync_fn: Optional[Callable[..., Any]] = None,
                         brand_fn: Optional[Callable[[str], str]] = None,
                         dry_recorder: Any = None, existing_skus: Optional[Dict[str, Any]] = None, image_provider: Optional[Callable[[str], Any]] = None,
-                        product_id_for: Optional[Callable[[str, Any], Optional[str]]] = None) -> Dict[str, Any]:
+                        product_id_for: Optional[Callable[[str, Any], Optional[str]]] = None,
+                        extractor_names: Optional[Dict[Any, Dict[str, Any]]] = None) -> Dict[str, Any]:
     env = os.environ if env is None else env
     dry = dry_run_enabled(env)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -240,6 +251,12 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
         per_pdf[os.path.basename(pdf)] = {"status": r["status"], "profile": r["profile"], "images": r["images"],
                                           "records": len(r["products"]), "join": r["join"],
                                           "page_scope": r["page_scope"]}
+    if extractor_names:                                        # catalogues with no profile: the extractor's own reading
+        from app.unified_extractor_names import apply_extractor_names
+        fill = apply_extractor_names(all_products, extractor_names, enabled=extractor_names_allowed(env))
+        if fill["filled"]:
+            print(f"[unified-metadata] Product Name taken from the image extractor's reading for {fill['filled']} record(s) "
+                  f"(Method 'extractor', Verification Status 'needs_review')")
     sku_report = apply_skus_to_products(all_products, existing=existing_skus)   # collisions across the whole drive
     if existing_skus is not None:                              # running map across catalogues published one by one
         from app.unified_sku_wiring import sku_identity

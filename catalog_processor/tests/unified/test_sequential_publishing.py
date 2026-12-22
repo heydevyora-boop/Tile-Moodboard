@@ -93,9 +93,24 @@ class Sequential(NoNet):
             return {"records": [name_rec("c:p003:t1", 3, [100, 0, 190, 90], "Product 1"),
                                 name_rec("c:p003:t3", 3, [300, 0, 390, 90], "Product 3")]}      # product 2 has no printed name
         svc, fake, log, _res = self.run_cli(n=3, names=runner)
-        self.assertEqual([r["Product Name"] for r in upm(svc)], ["Product 1", "Product 3"])     # nothing invented for product 2
+        rows = {r["Product Name"]: r for r in upm(svc)}
+        self.assertEqual(sorted(rows), ["GUESSED-NAME", "Product 1", "Product 3"])   # product 2 keeps the extractor's reading
+        for engine in ("Product 1", "Product 3"):
+            self.assertNotEqual(rows[engine]["Method"], "extractor")                 # the engine's own reading is untouched
+            self.assertEqual(rows[engine]["Verification Status"], "verified")
+        self.assertEqual(rows["GUESSED-NAME"]["Method"], "extractor")                # and is marked as the extractor's
+        self.assertEqual(rows["GUESSED-NAME"]["Verification Status"], "needs_review")
+        self.assertEqual(fake.uploads, 3)
+
+    def test_a_product_neither_the_engine_nor_the_extractor_can_name_is_still_held_back(self):
+        def runner(pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False):
+            return {"records": [name_rec("c:p003:t1", 3, [100, 0, 190, 90], "Product 1"),
+                                name_rec("c:p003:t3", 3, [300, 0, 390, 90], "Product 3")]}
+        with mock.patch("app.unified_extractor_names.usable_name", return_value=None):   # the extractor read nothing usable
+            svc, fake, log, _res = self.run_cli(n=3, names=runner)
+        self.assertEqual([r["Product Name"] for r in upm(svc)], ["Product 1", "Product 3"])   # nothing invented for product 2
         self.assertIn("HELD BACK", log)
-        self.assertIn("UPLOAD WITHOUT ROW", log)                                               # reconciliation names it
+        self.assertIn("UPLOAD WITHOUT ROW", log)                                             # reconciliation names it
         self.assertEqual(fake.uploads, 3)
 
     def test_dry_run_still_publishes_nothing(self):

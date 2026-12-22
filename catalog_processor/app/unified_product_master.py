@@ -76,6 +76,11 @@ VOLATILE_COLUMNS = ("Extracted At",)     # the extraction time never makes an ot
 
 #: The only metadata methods the engine produces (app.product_name_schema). Anything else is not engine output.
 ENGINE_METHODS = {"Text", "OCR", "Gemini", "None", "", None}
+#: The image extractor's own reading of the page, allowed ONLY for a catalogue no profile describes and only when the record
+#: says so: method 'extractor', status needs_review and the flag. Those catalogues published nothing at all before; the owner
+#: asked for the row, with the reading marked as the extractor's (see app/unified_extractor_names.py).
+EXTRACTOR_METHOD = "extractor"
+EXTRACTOR_FLAG = "name_read_by_image_extractor"
 METADATA_SOURCE = "unified_metadata_engine"
 
 #: text fields whose per-field status is reported
@@ -154,6 +159,11 @@ def assert_metadata_authority(record: Any) -> UnifiedProduct:
     """Only the Unified Metadata Engine's record may feed text columns."""
     if not isinstance(record, UnifiedProduct):
         raise AuthorityError(f"product text must come from the Unified Metadata Engine record; got {type(record).__name__}")
+    if record.method == EXTRACTOR_METHOD:
+        if EXTRACTOR_FLAG not in record.flags or record.verification_status == "verified":
+            raise AuthorityError("a name read by the image extractor must carry "
+                                 f"{EXTRACTOR_FLAG!r} and must not claim 'verified'")
+        return record
     if record.method not in ENGINE_METHODS:
         raise AuthorityError(f"metadata method {record.method!r} is not a Unified Metadata Engine method")
     return record
@@ -231,7 +241,8 @@ def build_row(product: Any, *, product_id: Optional[str] = None, drive: Optional
         "Surface Type": getattr(p, "surface_type", None) or "", "Pattern / Design": getattr(p, "pattern", None) or "",
         "Other Printed Attributes": getattr(p, "other_attributes", None) or "",
         "Metadata Status": status, "Field Status": "; ".join(f"{k}={v}" for k, v in fs.items()),
-        "Metadata Source": f"{METADATA_SOURCE}/{p.method}" if p.method not in (None, "", "None") else METADATA_SOURCE,
+        "Metadata Source": ("image_extractor" if p.method == EXTRACTOR_METHOD else
+                            f"{METADATA_SOURCE}/{p.method}" if p.method not in (None, "", "None") else METADATA_SOURCE),
         "Source Reference": f"{p.pdf_name} | p{p.original_page} | {p.association_basis}",
         "Extraction Timestamp": extracted_at or now_utc(), "Schema Version": UPM_SCHEMA_VERSION,
         "Extracted At": now_ist(),   # the writer re-stamps it at the moment of an INSERT and keeps the original on an update

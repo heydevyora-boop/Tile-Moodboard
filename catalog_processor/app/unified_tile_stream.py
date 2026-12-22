@@ -33,6 +33,7 @@ class TileStreamer:
         self.multi: Set[str] = set()                      # ... and those a second product was cut from (left to the PDF-end stage)
         self.outcomes: List[Dict[str, Any]] = []          # one entry per approved image that reached Drive (for the reconciliation)
         self._said_no_names = False
+        self._said_extractor_name = False
         self._svc: Any = None
         factory = self.kw.get("service_factory")
         if factory is not None:                       # one Sheets service for the whole run, not one per tile
@@ -50,8 +51,13 @@ class TileStreamer:
         self.outcomes = []
         self.blocked = ""
         self._said_no_names = False
+        self._said_extractor_name = False
         if self.profile is None:
-            say(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile, per-tile publishing skipped")
+            # No profile describes this catalogue, so the engine cannot read its printed text. The extractor has just read a
+            # product name off the same page: publish with THAT, marked as the extractor's reading (see unified_extractor_names).
+            self.profile = {"catalog_id": os.path.splitext(os.path.basename(self.pdf))[0].strip().lower(), "no_profile": True}
+            say(f"[unified-metadata] {os.path.basename(self.pdf)}: no catalogue profile; rows are published with the name the "
+                f"image extractor read from the page (marked needs_review), so no product is lost")
             return
         # same safety guard as a whole-PDF run: a PDF over the profile's page cap needs UNIFIED_METADATA_ALLOW_FULL=true
         cap = self.profile.get("max_pages_without_approval")
@@ -71,6 +77,9 @@ class TileStreamer:
     def _names_for_page(self, page: int) -> List[Dict[str, Any]]:
         if page in self.pages:
             return self.pages[page]
+        if self.profile and self.profile.get("no_profile"):      # nothing describes this catalogue: no engine reading exists
+            self.pages[page] = []
+            return []
         if self.blocked:
             self.pages[page] = []
             return []
@@ -157,6 +166,13 @@ class TileStreamer:
             products, _jr = h.join([img], self._names_for_page(page), catalog_id=catalog_id,
                                    pdf_name=os.path.basename(self.pdf), catalogue_name=cat_name, catalogue_source=cat_src,
                                    profile_collection_hint=p.get("collection"))
+            from app.unified_extractor_names import apply_extractor_names
+            fill = apply_extractor_names(products, {(page, idx): image}, catalogue_text=cat_name,
+                                         enabled=self.hook.extractor_names_allowed(self.env))
+            if fill["filled"] and not self._said_extractor_name:
+                self._said_extractor_name = True
+                say(f"[unified-metadata] {os.path.basename(self.pdf)}: Product Name taken from the image extractor's own "
+                    f"reading of the page (Method 'extractor', Verification Status 'needs_review')")
             h.apply_skus_to_products(products, existing=self.existing_skus)
             from app.unified_sku_wiring import sku_identity
             for pr in products:
@@ -214,7 +230,7 @@ class TileStreamer:
             return None
         from app.unified_reconcile import format_report, reconcile, write_report
         records = None
-        if not self.blocked:
+        if not self.blocked and not (self.profile or {}).get("no_profile"):   # no profile: there is no engine reading to make
             try:                                            # ONE local text pass over the whole PDF (no Gemini, no Google)
                 runner = self.name_runner
                 if runner is None:

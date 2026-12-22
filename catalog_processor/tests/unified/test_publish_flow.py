@@ -26,6 +26,10 @@ def file_id(i):
     return f"FILEID{i:010d}"
 
 
+#: what the fake extractor "read" off the page; a test that needs a reading patches this module attribute
+EXTRACTOR_NAME = ""
+
+
 class LiveEnv(Env):
     """Adds the legacy side effects the hook relies on: MASTER rows and the upload listener."""
 
@@ -33,6 +37,7 @@ class LiveEnv(Env):
         super().__init__(test, **kw)
         self.service = service
         self.module = types.SimpleNamespace(DRIVE_UPLOAD_LISTENER=None)
+        self.extractor_name = EXTRACTOR_NAME   # what the extractor itself read for the tile (main_step6_complete fills this key)
         self.upload = True
 
     def legacy(self, drive_path):
@@ -48,7 +53,7 @@ class LiveEnv(Env):
                     "Page": "3", "Image Index": str(i), "Drive URL": url, "Image Filename": fn}))
             if self.upload and self.module.DRIVE_UPLOAD_LISTENER:
                 image = {"path": os.path.join(d, "images", fn), "filename": fn, "page": 3, "image_index": i,
-                         "image_type": "BASE"}
+                         "image_type": "BASE", "product_name": self.extractor_name}
                 self.module.DRIVE_UPLOAD_LISTENER(pid, image, {"id": file_id(i), "webViewLink": url})
         return out
 

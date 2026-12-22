@@ -97,7 +97,10 @@ def cli_product_event(streamer: Any, collector: DriveResultCollector, record: An
         streamer.sources_seen.add(src)
         w, h = _size(src)
         image = {"path": src, "filename": os.path.basename(src), "page": int(record["page"]),
-                 "image_index": int(record["image_index"]), "image_type": record.get("image_type", ""), "width": w, "height": h}
+                 "image_index": int(record["image_index"]), "image_type": record.get("image_type", ""), "width": w, "height": h,
+                 # what the extractor itself read off this page: used ONLY when the engine has no profile for the catalogue
+                 "product_name": record.get("product_name"), "brand": record.get("brand"),
+                 "dimensions": record.get("dimensions"), "confidence": record.get("confidence")}
         uploaded = {"id": file_id_from_url(url), "webViewLink": url}
         collector.record(pid, image, uploaded)            # the actual Drive result is kept: a failed publish is retried without re-upload
         streamer.tile(pid, image, uploaded)
@@ -243,6 +246,7 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
             stage = dict(prepare_stage(None, collector, dry))
             stage.pop("pdfs", None)
             root = stage.pop("output_root")
+            stage.setdefault("extractor_names", collector.readings or None)   # a catalogue with no profile: see unified_extractor_names
             report = hook.run_unified_staging([pdf], root, started, env=env, collector=collector, dry_recorder=recorder,
                                               existing_skus=running_skus, **stage)
             hook._log_report(report, collector, recorder, dry)
@@ -326,6 +330,7 @@ def run_unified_flow(legacy_call: Callable[[], Any], *, env: Optional[Dict[str, 
             if staged and not pdfs:
                 print(f"[unified-metadata] all {len(staged)} catalogue(s) were already published as they finished")
             else:
+                stage.setdefault("extractor_names", collector.readings or None)
                 report = hook.run_unified_staging(pdfs, output_root, started, env=env, collector=collector,
                                                   dry_recorder=recorder, existing_skus=running_skus if staged else None,
                                                   **stage)
@@ -364,6 +369,8 @@ def cli_results_to_stage(results: Any, pdf_path: str, collector: DriveResultColl
     page geometry: no URL is guessed, the record stays needs_review).
     """
     recs = [r for r in (results or []) if isinstance(r, dict) and r.get("status") == COMPLETE and r.get("source_image")]
+    from app.unified_extractor_names import names_by_image
+    extractor_names = names_by_image(recs)      # the extractor's own reading per picture, for a catalogue with no profile
     groups: Dict[str, List[Dict[str, Any]]] = {}
     for r in recs:
         groups.setdefault(str(r["source_image"]), []).append(r)
@@ -406,7 +413,8 @@ def cli_results_to_stage(results: Any, pdf_path: str, collector: DriveResultColl
         pass
     return {"image_provider": lambda pdf: (images, images_dir),
             "product_id_for": lambda pdf, p: pid_by_page_idx.get((int(p.original_page), int(p.image_index))),
-            "brand_fn": (lambda pdf: brand) if brand else None}
+            "brand_fn": (lambda pdf: brand) if brand else None,
+            "extractor_names": extractor_names or None}
 
 
 def sheet_preflight(env: Optional[Dict[str, str]], service_factory: Optional[Callable[[], Any]] = None,

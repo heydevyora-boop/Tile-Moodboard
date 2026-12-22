@@ -84,6 +84,9 @@ class DriveResultCollector:
 
     def __init__(self) -> None:
         self._by_product_id: Dict[str, DriveResult] = {}
+        #: what the image extractor itself read for each picture, (page, image index) -> its record. Used only where no profile
+        #: describes the catalogue, so that it still reaches the sheet (see app/unified_extractor_names.py).
+        self.readings: Dict[Any, Dict[str, Any]] = {}
 
     def record(self, product_id: str, image: Mapping[str, Any], uploaded: Mapping[str, Any]) -> None:
         url = str((uploaded or {}).get("webViewLink") or "")
@@ -96,6 +99,12 @@ class DriveResultCollector:
                     sha = hashlib.sha256(fh.read()).hexdigest()
             except OSError:
                 sha = ""
+        read = str(image.get("product_name") or "").strip()
+        if read:
+            key = (_int(image.get("page")), _int(image.get("image_index")))
+            self.readings.setdefault(key, {"page": key[0], "image_index": key[1], "product_name": read,
+                                           "brand": image.get("brand"), "dimensions": image.get("dimensions"),
+                                           "confidence": image.get("confidence")})
         self._by_product_id[str(product_id)] = DriveResult(
             status=LINKED_FROM_COLLECTOR if (url and file_id) else NO_URL, url=url, file_id=file_id,
             filename=str(image.get("filename") or ""), page=_int(image.get("page")),
