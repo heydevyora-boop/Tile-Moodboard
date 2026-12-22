@@ -229,6 +229,54 @@ class WithoutTesseract(unittest.TestCase):
         self.assertEqual(prods[0].verification_status, "needs_review")
         self.assertTrue(prods[0].candidate_names)
 
+    def test_a_reader_that_answers_with_the_value_alone_is_understood(self):
+        """The label reader is asked for the value, so it answers '9mm' and 'Luxotic+' where the page prints
+        'Digital Plus | Thickness 9mm' and 'Morson / Luxotic+'. Both forms must be understood, or Thickness and Collection
+        stay empty -- and Collection is a mandatory SKU segment, so the Product Code would be withheld too."""
+        from app.product_name_gemini_fallback import GeminiResult
+        from app.product_name_ocr import read_text
+
+        def clean(img, kind, **kw):
+            raw = read_text(img, psm=7).text or ""
+            if kind == "thickness":
+                text = "9mm"
+            elif raw.lower().startswith("morson"):
+                text = raw.split(None, 1)[1].lstrip("/|- ") if " " in raw else raw
+            else:
+                text = raw
+            return GeminiResult(available=True, text=text or None, legible=bool(text), confidence=0.6)
+        res = self.run_names(clean, "g4")
+        self.assertEqual([r.product_name for r in res["records"]],
+                         ["Picket Cora", "Picket Green", "Picket Crema", "Picket White"])
+        for r in res["records"]:
+            self.assertEqual(r.thickness, "9mm")
+            self.assertEqual(r.collection, "Luxotic+")
+            self.assertEqual(r.collection_source_page, 4)
+            self.assertIsNone(r.finish)                      # this catalogue prints no finish: never assumed
+
+    def test_a_footer_that_says_only_the_brand_is_not_a_collection(self):
+        from app.product_name_gemini_fallback import GeminiResult
+        from app.product_name_ocr import read_text
+
+        def brand_only(img, kind, **kw):
+            raw = read_text(img, psm=7).text or ""
+            text = "Morson" if raw.lower().startswith("morson") else raw
+            return GeminiResult(available=True, text=text or None, legible=bool(text), confidence=0.6)
+        res = self.run_names(brand_only, "g5")
+        self.assertIsNone(res["records"][0].collection)      # nothing is invented from the brand alone
+
+    def test_a_thickness_that_cannot_be_read_stays_empty(self):
+        from app.product_name_gemini_fallback import GeminiResult
+        from app.product_name_ocr import read_text
+
+        def no_thickness(img, kind, **kw):
+            if kind == "thickness":
+                return GeminiResult(available=True, text="Digital Plus", legible=True, confidence=0.6)
+            raw = read_text(img, psm=7).text or ""
+            return GeminiResult(available=True, text=raw or None, legible=bool(raw), confidence=0.6)
+        res = self.run_names(no_thickness, "g6")
+        self.assertIsNone(res["records"][0].thickness)       # a line with no mm value is not a thickness
+
     def test_no_gemini_at_all_leaves_the_name_empty_and_says_so(self):
         from app.product_name_gemini_fallback import GeminiResult
         res = self.run_names(lambda img, kind, **kw: GeminiResult(available=False, error="gemini_not_configured_or_disabled"), "g3")

@@ -31,6 +31,10 @@ from app.product_name_schema import (METHOD_GEMINI, METHOD_OCR, NameRecord, STAT
 _CACHE = "_caption_panels"
 
 
+def _key(text: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
 def _frac_box(model: PageModel, frac: Sequence[float]) -> List[float]:
     return [frac[0] * model.width, frac[1] * model.height, frac[2] * model.width, frac[3] * model.height]
 
@@ -153,7 +157,12 @@ def _collection(ctx, doc, page, model: PageModel) -> Optional[Dict[str, Any]]:
         if not text or not brand:
             return None
         m = re.match(rf"^{re.escape(brand)}\s*[/|\\-]?\s*(.+)$", text, re.I)
-        value = clean_ws(m.group(1)) if m else None
+        if m:
+            value = clean_ws(m.group(1))
+        elif _key(text) and _key(text) != _key(brand):
+            value = text                      # the reader answered with the part after the brand only
+        else:
+            value = None                      # nothing but the brand itself: no collection was read
         if not value or len(value) < 3:
             return None
         return {"value": value, "raw": text, "page": model.page_no, "flags": r["flags"], "method": r["method"]}
@@ -180,9 +189,11 @@ def resolve_caption_panels(ctx, doc, page, model: PageModel, pc: PageClass) -> T
     if reg.get("region"):
         r = _ocr(ctx, page, _frac_box(model, reg["region"]), "thickness",
                  lambda t: bool(re.search(r"\d+(?:\.\d+)?\s*mm", t or "", re.I)), psms=(7, 6))
-        m = re.search(r"Thickness\s*(\d+(?:\.\d+)?)\s*mm", r["text"] or "", re.I)
+        text = r["text"] or ""
+        m = (re.search(r"Thickness\s*(\d+(?:\.\d+)?)\s*mm", text, re.I)      # the whole printed line
+             or re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*mm\s*", text, re.I))     # ... or the value alone
         if m:
-            thickness, thickness_raw = f"{m.group(1)}mm", r["text"]
+            thickness, thickness_raw = f"{m.group(1)}mm", text
         th_flags = r["flags"]
     size = _catalogue_size(ctx, doc)
     coll = _collection(ctx, doc, page, model)
