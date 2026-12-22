@@ -8,6 +8,8 @@
                                                   in the existing spreadsheet (no extraction, no data rows)
     python run_folder.py --check "D:\\Seron"  -> READ-ONLY diagnosis (seconds): switches, sheet tab state, profile + number of product
                                                   names the engine finds per PDF. Run it first when the tab stays empty.
+    python run_folder.py --layout "D:\\Seron"   -> for every PDF without a verified profile: a small JSON of text positions/sizes + picture
+                                                  rectangles (no pictures) and ONE zip of them all (output/profile_layout/seron_layouts.zip)
     python run_folder.py --sample "D:\\Seron"   -> for every PDF without a verified profile: a small trimmed copy (first pages + the most
                                                   product-like pages + last page) in output/profile_samples/, to build its profile from
     python run_folder.py --reset-sheet        -> ONLY when that tab still holds an OLDER layout: saves a local CSV backup, clears
@@ -237,6 +239,62 @@ def make_samples(folder: str, out_dir: str, say=print) -> list:
     return made
 
 
+def page_layout(page) -> dict:
+    """What a profile needs from one page and nothing else: every printed text line with its position, size and font, and every
+    picture's rectangle. No picture data, so the file stays small."""
+    d = page.get_text("dict")
+    lines, imgs = [], []
+    for b in d.get("blocks", []):
+        if b.get("type") == 1:
+            imgs.append([round(v, 1) for v in b["bbox"]])
+            continue
+        for ln in b.get("lines", []):
+            spans = [s for s in ln.get("spans", []) if s.get("text", "").strip()]
+            if not spans:
+                continue
+            lines.append({"t": "".join(s["text"] for s in spans).strip(), "b": [round(v, 1) for v in ln["bbox"]],
+                          "sz": round(max(s["size"] for s in spans), 1), "f": spans[0].get("font", ""),
+                          "c": spans[0].get("color", 0)})
+    try:
+        for info in page.get_image_info():
+            r = [round(v, 1) for v in info["bbox"]]
+            if r not in imgs:
+                imgs.append(r)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"w": round(page.rect.width, 1), "h": round(page.rect.height, 1), "images": imgs, "lines": lines}
+
+
+def make_layouts(folder: str, out_dir: str, say=print) -> list:
+    """--layout: per PDF without a verified profile, a small JSON (text lines + positions + picture rectangles for ALL pages) and one
+    zip of them all. Read-only on the originals; no picture data; nothing is uploaded anywhere."""
+    import json
+    import re
+    import zipfile
+    import pymupdf
+    from app.unified_profile_match import match_profile
+    os.makedirs(out_dir, exist_ok=True)
+    made = []
+    for pdf in sorted(os.path.join(r, f) for r, _d, fs in os.walk(folder) for f in fs if f.lower().endswith(".pdf")):
+        if match_profile(pdf)["profile"] is not None:
+            continue
+        with pymupdf.open(pdf) as src:
+            pages = [dict(page=i + 1, **page_layout(src[i])) for i in range(len(src))]
+        stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(os.path.basename(pdf))[0]).strip("_")
+        path = os.path.join(out_dir, f"{stem}__layout.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"pdf": os.path.basename(pdf), "pages": pages}, fh, ensure_ascii=False, separators=(",", ":"))
+        made.append({"pdf": os.path.basename(pdf), "file": path, "kb": round(os.path.getsize(path) / 1024), "pages": len(pages)})
+        say(f"   {os.path.basename(pdf)}: {len(pages)} pages -> {made[-1]['kb']} KB")
+    if made:
+        zpath = os.path.join(out_dir, "seron_layouts.zip")
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+            for m in made:
+                z.write(m["file"], os.path.basename(m["file"]))
+        say(f"   {len(made)} layout file(s) -> ONE zip to send: {zpath} ({round(os.path.getsize(zpath) / 1e6, 1)} MB)")
+    return made
+
+
 def reset_sheet(assume_yes: bool = False, ask=input) -> None:
     """--reset-sheet: clears ONLY the UNIFIED_PRODUCT_MASTER tab (after saving a local CSV backup) and writes the current
     34-column header. Needed once when the tab still holds an older layout. Asks for YES first."""
@@ -267,6 +325,10 @@ def main(argv=None) -> None:
     from app.console_utf8 import ensure_utf8_console
     ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
     args = sys.argv if argv is None else argv
+    if "--layout" in args:
+        rest = [a for a in args if a != "--layout"]
+        make_layouts(resolve_folder(rest), os.path.join(os.path.dirname(os.path.abspath(__file__)), "output", "profile_layout"))
+        return
     if "--sample" in args:
         rest = [a for a in args if a != "--sample"]
         make_samples(resolve_folder(rest), os.path.join(os.path.dirname(os.path.abspath(__file__)), "output", "profile_samples"))

@@ -95,5 +95,34 @@ class Samples(unittest.TestCase):
         self.assertEqual(os.path.getsize(p), size)
 
 
+class Layouts(unittest.TestCase):
+    def test_layout_has_text_positions_and_picture_rects_but_no_picture_data(self):
+        try:
+            import pymupdf
+        except ImportError:
+            self.skipTest("pymupdf not installed")
+        import json
+        import zipfile
+        d, out = tempfile.mkdtemp(), tempfile.mkdtemp()
+        doc = pymupdf.open()
+        pg = doc.new_page()
+        pg.insert_text((60, 80), "AMAZON GRANDE", fontsize=18)
+        pg.insert_text((60, 110), "1200x1800mm", fontsize=9)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+        pg.insert_image(pymupdf.Rect(100, 200, 300, 500), pixmap=pix)
+        p = os.path.join(d, "Unknown Family.pdf")
+        doc.save(p); doc.close()
+        made = R.make_layouts(d, out, say=lambda *_: None)
+        self.assertEqual(len(made), 1)
+        data = json.load(open(made[0]["file"], encoding="utf-8"))
+        page = data["pages"][0]
+        big = [ln for ln in page["lines"] if ln["t"] == "AMAZON GRANDE"][0]
+        self.assertEqual(big["sz"], 18.0)
+        self.assertEqual(len(page["images"]), 1)
+        self.assertEqual(page["images"][0], [100.0, 200.0, 300.0, 500.0])
+        self.assertTrue(zipfile.is_zipfile(os.path.join(out, "seron_layouts.zip")))
+        self.assertLess(made[0]["kb"], 50)
+
+
 if __name__ == "__main__":
     unittest.main()
