@@ -801,8 +801,14 @@ def _layout_title(ctx, doc, page, model, pc):
     return resolve_layout_title(ctx, doc, page, model, pc)
 
 
+def _caption_panels(ctx, doc, page, model, pc):
+    from app.product_name_caption_panels import resolve_caption_panels   # lazy: only image-only panel catalogues need it
+    return resolve_caption_panels(ctx, doc, page, model, pc)
+
+
 RESOLVERS = {
     "layout_title": _with_collection(_layout_title),
+    "caption_panels": _with_collection(_caption_panels),
     "single_tile": _with_collection(resolve_single_tile),
     "universal_sizes": _with_collection(resolve_universal),
     "morson_grid": _with_collection(resolve_morson),

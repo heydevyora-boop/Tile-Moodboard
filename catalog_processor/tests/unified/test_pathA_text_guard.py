@@ -94,14 +94,43 @@ class OnlyTheOutputBoundariesChanged(unittest.TestCase):
         old = {n.name: ast.dump(n) for n in ast.parse(out.stdout).body if isinstance(n, ast.FunctionDef)}
         new = {n.name: ast.dump(n) for n in ast.parse((CP / "app" / "catalog_pipeline.py").read_text(encoding="utf-8")).body
                if isinstance(n, ast.FunctionDef)}
-        # one numpy-safe JSON fallback was added (a numpy int64 page index made every finished product fail after its Drive upload)
-        self.assertEqual(set(new) - set(old), {"_json_default"})
+        # added: one numpy-safe JSON fallback (a numpy int64 page index made every finished product fail after its Drive upload) and
+        # three small helpers of the product-identity check (a size is not a product code; a series title is not a product name)
+        self.assertEqual(set(new) - set(old), {"_json_default", "_identity_words", "is_size_only_code", "is_catalogue_title_name"})
         self.assertEqual(set(old) - set(new), set())
         self.assertEqual(sorted(k for k in old if old[k] != new[k]),
-                         ["_append_sheet_record", "_append_source_reference", "_save_json_file", "_upload_catalog_source_manifest",
-                          "save_report"])
+                         sorted(["_append_sheet_record", "_append_source_reference", "_save_page_duplicate_reference",
+                                 "_save_json_file", "_upload_catalog_source_manifest", "build_identity_keys",
+                                 "find_existing_product", "process_primary_product", "save_report"]))
         for name in ("_save_json_file", "_append_source_reference", "_upload_catalog_source_manifest", "save_report"):
             self.assertIn("_json_default", new[name], name)       # the ONLY change in those four: json writers take default=_json_default
+
+    def test_identity_check_changes_only_pass_the_catalogue_title_on(self):
+        """process_primary_product / _save_page_duplicate_reference: the ONLY change is the extra ``hierarchy.get("catalog_name")``
+        argument of the identity calls; build_identity_keys / find_existing_product gain only that parameter and the two guards."""
+        import re
+        import shutil
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("git not available")
+        out = subprocess.run(["git", "show", f"{self.BASE}:catalog_processor/app/catalog_pipeline.py"], capture_output=True,
+                             text=True, cwd=CP.parent)
+        if out.returncode != 0:
+            self.skipTest("base commit not available")
+        new_src = (CP / "app" / "catalog_pipeline.py").read_text(encoding="utf-8")
+
+        def seg(src, name):
+            tree = ast.parse(src)
+            node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+            return ast.get_source_segment(src, node)
+        for name in ("process_primary_product", "_save_page_duplicate_reference"):
+            stripped = re.sub(r",\s*hierarchy\.get\(\s*\"catalog_name\"\s*\)", "", seg(new_src, name))
+            self.assertEqual(ast.dump(ast.parse(stripped)), ast.dump(ast.parse(seg(out.stdout, name))), name)
+        keys = seg(new_src, "build_identity_keys")
+        self.assertIn("catalogue_text=None", keys)
+        self.assertIn("is_size_only_code(product_code)", keys)
+        self.assertIn("is_catalogue_title_name(product_name, catalogue_text)", keys)
+        self.assertIn("catalogue_text=None", seg(new_src, "find_existing_product"))
 
 
 @unittest.skipUnless(have_pipeline(), "app.catalog_pipeline is not importable in this venv (cv2 / imagehash / ...)")

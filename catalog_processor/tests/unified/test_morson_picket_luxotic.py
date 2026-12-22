@@ -1,0 +1,234 @@
+"""Morson Picket Series Luxotic+ 600x1200: an image-only PDF (no text layer).
+
+Seen on a real run: the legacy extractor uploaded images but the sheet got no rows ('no catalogue profile' ->
+'missing mandatory Product Name'), and most products were thrown away as DUPLICATE_PRODUCT because Gemini named every colour with the
+series title and used the size '600X1200' as the product code.
+
+1. a profile finds the catalogue by its file name (a PDF without text cannot be recognised by its text);
+2. the ``caption_panels`` resolver reads each panel's caption by OCR: ten products, nothing guessed;
+3. the legacy identity check no longer treats a size as a product code or a series title as a product name."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from tests.unified.fakes_google import forget_new_google_modules
+
+try:
+    import pymupdf
+    from PIL import Image, ImageDraw, ImageFont
+    HAVE_PDF = True
+except ImportError:                                           # pragma: no cover
+    HAVE_PDF = False
+
+HAVE_OCR = shutil.which("tesseract") is not None
+
+FILE = "Morson Picket Series Luxotic+ 600X1200 Catalogue.pdf"
+TITLE = "Morson Picket Series Luxotic+ 600X1200 Catalogue"
+PAGES = [("SHOLD NATURAL", ("Picket Cora", "Picket Green")), ("MARBLE MASTERPIECE", ("Picket Crema", "Picket White"))]
+W, H = 1190.55, 841.89
+
+
+def text_image(text, size_px):
+    """Printed text as a raster (the real PDF carries its text as outlines / pictures)."""
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", size_px)
+    except OSError:
+        font = ImageFont.load_default(size=size_px)
+    box = font.getbbox(text)
+    img = Image.new("RGB", (box[2] + 16, box[3] + 16), "white")
+    ImageDraw.Draw(img).text((8, 4), text, fill=(40, 40, 40), font=font)
+    return img
+
+
+def put(page, img, x, y, scale):
+    import io
+    buf = io.BytesIO(); img.save(buf, "PNG")
+    page.insert_image(pymupdf.Rect(x, y, x + img.width * scale, y + img.height * scale), stream=buf.getvalue())
+
+
+def colour(rgb, size=(1346, 673), noise=0):
+    img = Image.new("RGB", size, rgb)
+    d = ImageDraw.Draw(img)
+    for i in range(0, size[0], 90):                          # tile joints so the pictures are not blank
+        d.line([(i, 0), (i, size[1])], fill=(255, 255, 255), width=3)
+    return img
+
+
+def build_pdf(path):
+    doc = pymupdf.open()
+    # p1 cover, p2 introduction with the printed size, p3 scene
+    doc.new_page(width=W, height=H)
+    p2 = doc.new_page(width=W, height=H)
+    put(p2, text_image("600x 1200mm", 60), 70, 745, 0.5)
+    sc = doc.new_page(width=W, height=H)
+    put(sc, colour((235, 225, 210)), 57, 156, 0.36)           # a hidden panel under the scene picture: never a named product
+    put(sc, colour((120, 90, 70), (3304, 1923)), 1, 150, 0.36)
+    for n, (series, names) in enumerate(PAGES):
+        p = doc.new_page(width=W, height=H)
+        put(p, text_image(series, 70), 57, 50, 0.4)
+        put(p, text_image("Digital Plus | Thickness 9mm", 48), 57, 86, 0.3)
+        put(p, text_image("Morson / Luxotic+", 48), 57, 764, 0.3)
+        for side, (x0, name) in enumerate(((57, names[0]), (649, names[1]))):
+            put(p, colour((190 - 60 * n, 60 + 80 * side, 50 + 40 * n)), x0, 150, 0.36)
+            put(p, text_image(name, 62), x0, 405, 0.36)
+            for r in range(2):
+                for c in range(2):
+                    put(p, colour((190 - 60 * n, 60 + 80 * side, 50 + 40 * n), (658, 329)), x0 + c * 248, 447 + r * 127, 0.36)
+    doc.save(path)
+    doc.close()
+
+
+@unittest.skipUnless(HAVE_PDF and HAVE_OCR, "needs pymupdf, Pillow and the tesseract binary")
+class CaptionPanelsRealLayout(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # these tests must NEVER reach Gemini (the environment may inject a real credential into any request)
+        cls._no_gemini = mock.patch("app.product_name_gemini_fallback._default_client_factory",
+                                    side_effect=AssertionError("a real Gemini client must not be built in a test"))
+        cls._no_gemini.start()
+        cls.tmp = tempfile.mkdtemp()
+        cls.pdf = os.path.join(cls.tmp, FILE)
+        build_pdf(cls.pdf)
+        from app.product_name_backfill import run_catalog
+        from app.product_name_classifier import load_profile
+        cls.res = run_catalog(cls.pdf, load_profile("morson_picket_luxotic"), os.path.join(cls.tmp, "out"), allow_full=True)
+        cls.recs = cls.res["records"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._no_gemini.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_every_printed_product_gets_one_record_with_its_own_printed_name(self):
+        self.assertEqual([r.product_name for r in self.recs], ["Picket Cora", "Picket Green", "Picket Crema", "Picket White"])
+        self.assertEqual([r.page for r in self.recs], [4, 4, 5, 5])
+        self.assertTrue(all(r.status == "verified" and r.method == "OCR" for r in self.recs))
+
+    def test_series_thickness_size_and_collection_are_read_from_the_page(self):
+        by_page = {r.page: r for r in self.recs}
+        self.assertEqual(by_page[4].series_name, "SHOLD NATURAL")
+        self.assertEqual(by_page[5].series_name, "MARBLE MASTERPIECE")
+        for r in self.recs:
+            self.assertEqual(r.thickness, "9mm")
+            self.assertEqual(r.size, "600x1200mm")
+            self.assertEqual(r.collection, "Luxotic+")
+            self.assertEqual(r.collection_source_page, 4)           # the first product page that printed it
+            self.assertEqual(r.brand, "Morson")
+            self.assertIsNone(r.finish)                             # 'Digital Plus' is a print technology, not a finish
+
+    def test_the_small_sample_pictures_and_the_scene_page_get_no_record(self):
+        self.assertEqual(len(self.recs), 4)                         # 2 big panels per product page, nothing for the 4 small ones
+        types = {p["page"]: p["type"] for p in self.res["pages"]}
+        self.assertEqual(types[3], "other")                         # scene page with a hidden panel: not named
+        self.assertEqual(types[4], "panels")
+
+    def test_records_sit_on_the_big_panels_so_the_extracted_image_joins_to_them(self):
+        from app.unified_join import iou
+        for r in self.recs:
+            big = [57.0, 150.0, 542.0, 392.0] if r.product_name in ("Picket Cora", "Picket Crema") else [649.0, 150.0, 1134.0, 392.0]
+            self.assertGreater(iou(r.bbox, big), 0.9)
+
+    def test_unreadable_values_stay_empty_and_are_flagged_never_invented(self):
+        from app.product_name_backfill import run_catalog
+        from app.product_name_classifier import load_profile
+        prof = load_profile("morson_picket_luxotic")
+        prof["series_title"] = {"region": [0.9, 0.9, 0.95, 0.95]}              # a blank corner
+        prof["size_page"] = {"page": 3, "region": [0.9, 0.9, 0.95, 0.95]}
+        res = run_catalog(self.pdf, prof, os.path.join(self.tmp, "out2"), allow_full=True)
+        r = res["records"][0]
+        self.assertIsNone(r.series_name, (r.raw_text, r.flags, r.page))
+        self.assertIn("series_no_text_in_region:name", r.flags)                 # a blank region is not read and not sent to Gemini
+        self.assertEqual(r.size, "600x1200mm")                                  # fallback: the size written in the file name
+        self.assertIn("size_from_catalogue_title", r.flags)
+
+    def test_gemini_label_reading_is_off_by_default_even_when_a_key_is_configured(self):
+        from app.product_name_backfill import run_catalog
+        from app.product_name_classifier import load_profile
+        prof = load_profile("morson_picket_luxotic")
+        self.assertFalse(prof["ocr"]["gemini_fallback"])
+        prof["thickness"] = {"region": [0.5, 0.4, 0.6, 0.45]}                    # a region with no thickness text
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "configured-but-must-not-be-used"}):
+            res = run_catalog(self.pdf, prof, os.path.join(self.tmp, "out3"), allow_full=True)
+        self.assertEqual(res["records"][0].product_name, "Picket Cora")        # and AssertionError above would have been raised
+
+
+class ProfileSelection(unittest.TestCase):
+    def test_the_file_name_selects_the_profile_even_without_any_text(self):
+        from app.unified_profile_match import match_profile
+        res = match_profile(os.path.join("D:/x", FILE))                         # not a readable PDF here: file name decides
+        self.assertEqual(res["profile"]["catalog_id"], "morson_picket_luxotic_600x1200")
+        self.assertEqual(res["profile"]["resolver"], "caption_panels")
+
+    def test_other_morson_and_seron_catalogues_are_not_taken_over(self):
+        from app.unified_profile_match import match_profile
+        for name in ("Morson_Earthen_RED_MARK_TEST.pdf", "Seron 80x160cm Carving.pdf", "EUROPEAN_CATALOGUE_2025.pdf"):
+            p = match_profile(os.path.join("D:/x", name))["profile"]
+            self.assertNotEqual((p or {}).get("catalog_id"), "morson_picket_luxotic_600x1200", name)
+
+    def test_profile_has_the_fields_every_profile_has(self):
+        from app.product_name_classifier import load_profile
+        p = load_profile("morson_picket_luxotic")
+        self.assertEqual(p["brand"], "Morson")
+        self.assertEqual(p["collection_rule"]["mode"], "none")                  # never a static collection
+        self.assertTrue(p["catalogue_name"])
+
+
+class LegacyIdentityCheck(unittest.TestCase):
+    """The legacy duplicate-PRODUCT check (before cropping) must not merge different colours of one series."""
+
+    def setUp(self):
+        forget_new_google_modules(self)          # importing the pipeline loads Google modules: undo for the 'no Google' tests
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-not-a-key"}):
+            try:
+                import app.catalog_pipeline as cp
+            except Exception as exc:                              # pragma: no cover -- google / cv2 not installed here
+                self.skipTest(f"catalog_pipeline not importable here: {type(exc).__name__}")
+        self.cp = cp
+
+    def register(self, reg, brand, name, code, dims, pid, cat):
+        for _t, key in self.cp.build_identity_keys(brand, name, code, dims, cat):
+            reg[key] = {"product_id": pid, "dimensions": dims}
+
+    def test_a_size_is_not_a_product_code(self):
+        for size in ("600X1200", "600x1200mm", "60 x 120 cm", "800*1600"):
+            self.assertTrue(self.cp.is_size_only_code(size), size)
+        for code in ("ABC-123", "SE-ORA-UN-1200X1800", "1200X1800 GLOSSY", None, ""):
+            self.assertFalse(self.cp.is_size_only_code(code), code)
+
+    def test_a_name_made_only_of_the_series_title_is_not_a_product_name(self):
+        for name in ("Morson Picket Series", "Picket Series Luxotic", "Luxotic", "luxotic+"):
+            self.assertTrue(self.cp.is_catalogue_title_name(name, TITLE), name)
+        for name in ("Picket Cora", "Picket Green", "Statuario Scala", "", None):
+            self.assertFalse(self.cp.is_catalogue_title_name(name, TITLE), name)
+        self.assertFalse(self.cp.is_catalogue_title_name("Luxotic", None))       # no context: unchanged behaviour
+
+    def test_the_log_of_the_real_run_no_longer_merges_the_colours(self):
+        reg = {}
+        # first colour of a page registered as Gemini named it
+        self.register(reg, "Luxotic", "Morson Picket Series", "600X1200", "600x1200", "P-A", TITLE)
+        self.assertEqual(reg, {})                                                # nothing generic is registered as an identity
+        for name, code in (("Morson Picket Series", "600X1200"), ("Picket Series Luxotic", None), ("Luxotic", None)):
+            m = self.cp.find_existing_product("Luxotic", name, code, reg, "600x1200", TITLE)
+            self.assertFalse(m["exists"], (name, code))
+            self.assertFalse(m["ambiguous"])
+
+    def test_genuine_duplicates_are_still_caught(self):
+        reg = {}
+        self.register(reg, "Seron", "Craft Iris Grey", "SE-123", "800x1600", "P-B", "Seron Carving 80x160")
+        by = lambda n, c: self.cp.find_existing_product("Seron", n, c, reg, "800x1600", "Seron Carving 80x160")["matched_by"]   # noqa: E731
+        self.assertEqual(by("Craft Iris Grey", "SE-123"), "PRODUCT_CODE")
+        self.assertEqual(by("Craft Iris Grey", None), "BRAND_NAME")
+        self.assertEqual(by("Other", "SE-123"), "PRODUCT_CODE")
+        self.assertIsNone(by("Other", None))
+
+    def test_without_catalogue_text_the_old_behaviour_is_unchanged_for_names(self):
+        keys = self.cp.build_identity_keys("Seron", "Craft Iris Grey", "SE-123", "800x1600")
+        self.assertEqual([t for t, _ in keys], ["CODE", "NAME", "NAME_DIMS"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -39,6 +39,7 @@ HANDLED_TYPES = {
     "morson_grid": {"scene", "grid"},
     "european_ocr": {"spec_vector"},
     "layout_title": {"product"},
+    "caption_panels": {"panels"},
 }
 
 

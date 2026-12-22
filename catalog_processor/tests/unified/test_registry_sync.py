@@ -72,6 +72,20 @@ class Sync(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(rep["backup"], "source.json")))    # backup first
         self.assertEqual(len(json.load(open(os.path.join(rep["backup"], "source.json")))), 4)
 
+    def test_product_without_an_identity_key_is_found_through_the_visual_registry(self):
+        """A product named only by the series title / a size gets no product-registry entry; its tile is in the visual registry."""
+        vis = self.load("visual")
+        vis["v3"] = {"metadata": {"product_id": "P3", "pdf_name": "Shape touch Pro.pdf", "drive_url": URL.format("FILE_THREE_00000000")}}
+        json.dump(vis, open(self.files["visual"], "w"))
+        src = self.load("source")
+        src["h4"] = {"product_id": "P3", "pdf_name": "Shape touch Pro.pdf", "status": "COMPLETE"}
+        json.dump(src, open(self.files["source"], "w"))
+        rep = self.run_sync(FakeDrive(present={"FILE_ONE_0000000000", "FILE_TWO_0000000000", "BRAND", "CAT"}))   # FILE_THREE deleted
+        self.assertEqual(rep["forgotten_products"], ["P3"])
+        self.assertNotIn("v3", self.load("visual"))
+        self.assertNotIn("h4", self.load("source"))
+        self.assertIn("v1", self.load("visual"))                                          # the products still in Drive stay
+
     def test_trashed_counts_as_deleted(self):
         rep = self.run_sync(FakeDrive(present={"BRAND", "CAT", "FILE_OTHER_00000000"}, trashed={"FILE_ONE_0000000000", "FILE_TWO_0000000000"}))
         self.assertEqual(rep["forgotten_products"], ["P1", "P2"])

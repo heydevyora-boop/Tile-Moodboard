@@ -552,11 +552,53 @@ def is_specific_product_name(product_name):
     return len(normalized) >= 4
 
 
+_SIZE_ONLY_CODE = re.compile(
+    r"^\s*\d{2,4}\s*[x×*]\s*\d{2,4}\s*(mm|cm|inch|in)?\s*$",
+    re.IGNORECASE
+)
+
+_TITLE_FILLER_WORDS = frozenset(
+    {"series", "collection", "tile", "tiles", "catalogue", "catalog", "pdf"}
+)
+
+
+def _identity_words(value):
+    return set(re.findall(r"[a-z0-9]+", normalize_product_text(value)))
+
+
+def is_size_only_code(product_code):
+    """
+    A tile size such as '600X1200' is not a product code.
+
+    Gemini sometimes returns the size printed on the page as the
+    'code'; using it as an identity key merges every product of
+    that size into one.
+    """
+    return bool(_SIZE_ONLY_CODE.match(str(product_code or "")))
+
+
+def is_catalogue_title_name(product_name, catalogue_text):
+    """
+    True when the name only repeats words of the catalogue's own title
+    (e.g. 'Picket Series Luxotic' inside 'Morson Picket Series Luxotic+
+    600X1200 Catalogue'). That is the series title, not a product, so
+    it must not identify (and merge) the different colours of a series.
+    """
+    words = _identity_words(product_name)
+    title_words = _identity_words(catalogue_text)
+
+    if not words or not title_words:
+        return False
+
+    return words <= (title_words | _TITLE_FILLER_WORDS)
+
+
 def build_identity_keys(
     brand,
     product_name,
     product_code,
-    dimensions=None
+    dimensions=None,
+    catalogue_text=None
 ):
     """
     Build identity keys in the required priority order.
@@ -568,7 +610,16 @@ def build_identity_keys(
 
     The matching function below is deliberately conservative when
     dimensions conflict, so similar product names are not blindly merged.
+
+    A size ('600X1200') is never a product code, and a name that only
+    repeats the catalogue's own title words is never a product name.
     """
+    if is_size_only_code(product_code):
+        product_code = None
+
+    if is_catalogue_title_name(product_name, catalogue_text):
+        product_name = None
+
     brand_value = normalize_product_text(brand)
     name_value = normalize_product_text(product_name)
     code_value = normalize_product_text(product_code)
@@ -651,7 +702,8 @@ def find_existing_product(
     product_name,
     product_code,
     product_registry,
-    dimensions=None
+    dimensions=None,
+    catalogue_text=None
 ):
     """
     Product-level deduplication BEFORE cropping.
@@ -670,7 +722,8 @@ def find_existing_product(
         brand,
         product_name,
         product_code,
-        dimensions
+        dimensions,
+        catalogue_text
     )
 
     if not keys:
@@ -3229,7 +3282,8 @@ def process_primary_product(
             product_name,
             product_code,
             product_registry,
-            dimensions
+            dimensions,
+            hierarchy.get("catalog_name")
         )
     )
 
@@ -3781,7 +3835,8 @@ def process_primary_product(
         brand,
         product_name,
         product_code,
-        dimensions
+        dimensions,
+        hierarchy.get("catalog_name")
     )
 
     source_reference = {
@@ -4319,7 +4374,8 @@ def _save_page_duplicate_reference(
         product_name,
         product_code,
         product_registry,
-        dimensions
+        dimensions,
+        hierarchy.get("catalog_name")
     )
 
     existing = (

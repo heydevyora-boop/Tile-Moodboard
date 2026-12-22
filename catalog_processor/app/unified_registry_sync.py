@@ -60,6 +60,15 @@ def sync_registries(pdf_path: str, files: Dict[str, str], drive_factory: Callabl
             fid = file_id_from_url(meta.get("drive_url"))
             if fid:
                 mine[str(meta["product_id"])] = fid
+    # A product whose name/code is too generic to identify it (a size, the series title) has no entry in the product registry;
+    # its uploaded tile is remembered by the visual registries only -- look there too.
+    for vname in ("visual", "old_visual"):
+        for entry in (_load(files.get(vname, "")) if files.get(vname) else {}).values():
+            meta = entry.get("metadata") if isinstance(entry, dict) else None
+            if isinstance(meta, dict) and meta.get("pdf_name") == pdf_name and meta.get("product_id"):
+                fid = file_id_from_url(meta.get("drive_url"))
+                if fid:
+                    mine.setdefault(str(meta["product_id"]), fid)
     report: Dict[str, Any] = {"pdf": pdf_name, "checked": len(mine), "forgotten_products": [], "kept_unknown": 0,
                               "folders_forgotten": [], "backup": None}
     if not files:

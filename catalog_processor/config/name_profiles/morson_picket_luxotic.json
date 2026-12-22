@@ -1,0 +1,66 @@
+{
+  "catalog_id": "morson_picket_luxotic_600x1200",
+  "description": "Morson Picket Series Luxotic+ 600x1200 (image-only PDF: no text layer). Product pages show two big tile panels, the product name printed in a small caption under each panel (e.g. 'Picket Cora'), a series heading at the top (e.g. 'SHOLD NATURAL'), 'Digital Plus | Thickness 9mm' under it and 'Morson / Luxotic+' in the footer. Scene pages hold one big room picture and no named panel.",
+  "pdf_name_patterns": [
+    "Morson[ _]Picket"
+  ],
+  "resolver": "caption_panels",
+  "brand": "Morson",
+  "collection": "Luxotic+",
+  "collection_note": "DEPRECATED, not used by the resolver: the collection is read from the printed footer line 'Morson / Luxotic+' (OCR) and kept with its page as evidence.",
+  "catalogue_name": "Morson Picket Series Luxotic+ 600x1200",
+  "catalogue_name_source": "PDF title / file name",
+  "collection_rule": {
+    "mode": "none",
+    "description": "the PDF has no text layer; the printed footer is read by OCR in the resolver (footer region), not by a text rule."
+  },
+  "static_evidence": {
+    "brand": "printed 'morson' logo on every product page and 'Morson / Luxotic+' in the footer"
+  },
+  "tile": {
+    "min_px": 600,
+    "min_pt": 200,
+    "max_area_frac": 0.3
+  },
+  "page_types": [
+    {
+      "type": "panels",
+      "when": {
+        "tile_images_min": 2
+      }
+    }
+  ],
+  "caption": {
+    "gap": 3,
+    "max_height": 48,
+    "pad_x": 4
+  },
+  "series_title": {
+    "region": [0.042, 0.057, 0.353, 0.1],
+    "description": "page heading, e.g. SHOLD NATURAL (fractions of the page: x0, y0, x1, y1)"
+  },
+  "thickness": {
+    "region": [0.042, 0.102, 0.277, 0.126],
+    "description": "'Digital Plus | Thickness 9mm' line under the heading"
+  },
+  "footer": {
+    "region": [0.042, 0.905, 0.218, 0.934],
+    "description": "'Morson / Luxotic+' footer line"
+  },
+  "size_page": {
+    "page": 2,
+    "region": [0.042, 0.855, 0.269, 0.941],
+    "description": "'600x 1200mm' printed in the bottom-left size frame of the introduction page"
+  },
+  "ocr": {
+    "accept_confidence": 0.9,
+    "review_confidence": 0.7,
+    "size_accept_confidence": 0.85,
+    "min_ink": 0.0008,
+    "dpi": 300,
+    "gemini_fallback": false
+  },
+  "suspect_tokens": {},
+  "max_pages_without_approval": 12,
+  "notes": "Finish is not printed ('Digital Plus' is the print technology, not a finish) and stays empty. The four small sample pictures under each panel repeat the panel and get no record. The caption of the first product (p4) is printed 'Picket Cora' while the room scene on p5 says 'Picket Coral': the product page's own caption is kept as printed."
+}
