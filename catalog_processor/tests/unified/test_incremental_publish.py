@@ -208,7 +208,7 @@ class PerTile(TwoCatalogueDrive):
         for p in self.pdfs:                                         # real 9-page PDFs: over the profile cap of 7
             doc = pymupdf.open()
             for _ in range(9):
-                doc.new_page()
+                doc.new_page().insert_text((50, 60), "Seron Universal Collection")      # the profile's text signature
             doc.save(p); doc.close()
         (_res, log) = self.go()
         self.assertIn("NOTE:", log)

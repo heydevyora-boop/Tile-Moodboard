@@ -40,7 +40,7 @@ class TileStreamer:
 
     def begin(self, pdf_path: Any) -> None:
         self.pdf = str(pdf_path)
-        self.profile = self.hook.select_profile(os.path.basename(self.pdf))
+        self.profile = self.hook.select_profile(str(self.pdf))
         self.pages, self.done, self.failed, self.held = {}, set(), 0, 0
         self.blocked = ""
         if self.profile is None:

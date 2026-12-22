@@ -35,7 +35,7 @@ class Check(unittest.TestCase):
         out, svc, text = self.run_check([M.UPM_COLUMNS])
         self.assertTrue(out["ready"])
         self.assertIn("1 tile(s) with a printed Product Name on pages 5..5", text)
-        self.assertIn("NO catalogue profile", text)                       # the unknown PDF: images only, no invented text
+        self.assertIn("UNSUPPORTED", text)                       # the unknown PDF: images only, no invented text
         self.assertIn("UNIFIED_METADATA_ALLOW_FULL = true", text)
 
     def test_old_layout_is_reported_with_the_fix(self):
@@ -62,7 +62,7 @@ class Check(unittest.TestCase):
             self.skipTest("pymupdf not installed")
         doc = pymupdf.open()
         for _ in range(9):
-            doc.new_page()
+            doc.new_page().insert_text((50, 60), "Seron Universal Collection")
         doc.save(os.path.join(self.d, "SERON_UNIVERSAL_COLLECTION.pdf")); doc.close()
         _o, _s, text = self.run_check([M.UPM_COLUMNS], env={"UNIFIED_METADATA_ALLOW_FULL": "false"})
         self.assertIn("NO names would be read", text)

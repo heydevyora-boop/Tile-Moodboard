@@ -4,6 +4,12 @@
   "pdf_name_patterns": [
     "SERON_UNIVERSAL_COLLECTION"
   ],
+  "text_signatures": {
+    "all": [
+      "universalcollection",
+      "seron"
+    ]
+  },
   "resolver": "universal_sizes",
   "brand": "Seron",
   "collection": "Universal Collection",

@@ -4,6 +4,13 @@
   "pdf_name_patterns": [
     "Seron_80x160cm_Carving"
   ],
+  "text_signatures": {
+    "all": [
+      "seron",
+      "carving",
+      "craftcollection"
+    ]
+  },
   "resolver": "single_tile",
   "brand": "Seron",
   "collection": "Craft Collection",

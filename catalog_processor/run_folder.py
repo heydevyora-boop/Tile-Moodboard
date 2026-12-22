@@ -123,29 +123,38 @@ def check_folder(folder: str, environ=None, service_factory=None, name_runner=No
     except Exception as exc:  # noqa: BLE001
         say(f"   could not read the sheet ({type(exc).__name__}: {exc}); Google access is checked again at run time")
     say("== 3. Catalogues in the folder ==")
-    from app.unified_usb_hook import select_profile
+    from app.unified_profile_match import fingerprint, match_profile
     pdfs = sorted(os.path.join(r, f) for r, _d, fs in os.walk(folder) for f in fs if f.lower().endswith(".pdf"))
     if not pdfs:
         say("   PROBLEM: no PDF found in this folder")
+    report = []
     for pdf in pdfs:
         name = os.path.basename(pdf)
-        item = {"pdf": name, "profile": None, "pages": None, "names": None}
+        m = match_profile(pdf)
+        prof = m["profile"]
+        item = {"pdf": name, "profile": (prof or {}).get("catalog_id"), "pages": m.get("pages"), "names": None, "basis": m.get("basis"),
+                "evidence": m.get("evidence"), "reason": m.get("reason"), "fields": {}}
         result["pdfs"].append(item)
-        prof = select_profile(name)
-        try:
-            import pymupdf
-            with pymupdf.open(pdf) as doc:
-                item["pages"] = len(doc)
-        except Exception:  # noqa: BLE001
-            pass
+        report.append(item)
         if prof is None:
-            say(f"   {name}: NO catalogue profile -> images go to Drive, but NO text is written to the sheet (never invented)")
+            say(f"   {name} ({item['pages'] or '?'} pages): UNSUPPORTED -> {m['reason']}")
+            say("      images go to Drive, but NO text is written to the sheet (product text is never invented)")
+            try:
+                fp = fingerprint(pdf)
+                item["fingerprint"] = fp
+                say(f"      structure: {fp['images_total']} images, sizes printed {fp['sizes_printed'] or 'none'}, finish words "
+                    f"{fp['finish_words'] or 'none'}, 'Preview of' pages {fp['preview_pages']}, text-less pages {fp['text_less_pages']}, "
+                    f"seron={fp['signals']['seron']}, page titles {[t for _p, t in fp['page_titles'][:3]]}")
+            except Exception as exc:  # noqa: BLE001
+                say(f"      (structure could not be read: {type(exc).__name__})")
             continue
-        item["profile"] = prof.get("catalog_id")
+        say(f"   {name} ({item['pages'] or '?'} pages): profile {item['profile']} [{m['basis']}]")
+        for ev in m["evidence"]:
+            say(f"      evidence: {ev}")
         cap = prof.get("max_pages_without_approval")
         if cap and item["pages"] and item["pages"] > cap and not allow_full:
-            say(f"   {name}: profile {prof.get('catalog_id')}, {item['pages']} pages but the cap is {cap} and UNIFIED_METADATA_ALLOW_FULL "
-                "is not true -> NO names would be read. Set UNIFIED_METADATA_ALLOW_FULL=true in .env")
+            item["reason"] = "page cap without UNIFIED_METADATA_ALLOW_FULL"
+            say(f"      PROBLEM: {item['pages']} pages but the cap is {cap} and UNIFIED_METADATA_ALLOW_FULL is not true -> NO names would be read")
             continue
         runner = name_runner
         if runner is None:
@@ -156,14 +165,33 @@ def check_folder(folder: str, environ=None, service_factory=None, name_runner=No
             named = [r for r in res.get("records", []) if g(r, "record_type") in (None, "tile") and g(r, "product_name")]
             pages = sorted({int(g(r, "page")) for r in named})
             item["names"] = len(named)
+            item["fields"] = {k: sum(1 for r in named if g(r, k)) for k in ("brand", "collection", "series_name", "size", "thickness",
+                                                                          "finish", "colour_variant")}
             first = ", ".join(sorted({str(g(r, "product_name")) for r in named})[:4])
-            say(f"   {name}: profile {prof.get('catalog_id')}, {item['pages']} pages -> {len(named)} tile(s) with a printed Product Name "
-                f"on pages {pages[0] if pages else '-'}..{pages[-1] if pages else '-'} (e.g. {first or 'none'})")
+            say(f"      {len(named)} tile(s) with a printed Product Name on pages {pages[0] if pages else '-'}..{pages[-1] if pages else '-'} "
+                f"(e.g. {first or 'none'})")
+            say("      fields found (of those tiles): " + ", ".join(f"{k}={v}" for k, v in item["fields"].items()))
             if not named:
+                item["reason"] = "the engine found no product name"
                 say("      PROBLEM: the engine found no product name in this PDF")
         except Exception as exc:  # noqa: BLE001
-            say(f"   {name}: name check failed ({type(exc).__name__}: {exc})")
+            item["reason"] = f"name check failed: {type(exc).__name__}: {exc}"
+            say(f"      name check failed ({type(exc).__name__}: {exc})")
+    if report:
+        try:
+            import json
+            import datetime
+            outdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
+            os.makedirs(outdir, exist_ok=True)
+            path = os.path.join(outdir, "profile_check_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ".json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"folder": folder, "pdfs": report}, fh, indent=2, ensure_ascii=False, default=str)
+            say(f"   report for every PDF (send this file if a catalogue is unsupported): {path}")
+        except OSError:
+            pass
     say("== Verdict ==")
+    supported = [i for i in result["pdfs"] if i["profile"]]
+    say(f"   {len(supported)} of {len(pdfs)} PDF(s) supported (profile verified by text/filename), {sum(1 for i in supported if i['names'])} with product names found")
     ok = bool(pdfs) and result["sheet"] != "incompatible" and any(i["names"] for i in result["pdfs"])
     say("   READY: `python run_folder.py --live \"<folder>\"` will write rows (first rows appear at the first page that has names)."
         if ok else "   NOT READY: fix the PROBLEM line(s) above first.")

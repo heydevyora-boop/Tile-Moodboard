@@ -4,6 +4,12 @@
   "pdf_name_patterns": [
     "Morson_Earthen"
   ],
+  "text_signatures": {
+    "all": [
+      "morson",
+      "earthen"
+    ]
+  },
   "resolver": "morson_grid",
   "brand": "Morson",
   "collection": "Earthen",

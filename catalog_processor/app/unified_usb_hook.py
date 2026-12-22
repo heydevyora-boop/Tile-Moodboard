@@ -57,18 +57,10 @@ def dry_run_enabled(env: Optional[Dict[str, str]] = None) -> bool:
 
 
 def select_profile(pdf_name: str, profile_dir: str = PROFILE_DIR) -> Optional[Dict[str, Any]]:
-    stem = os.path.basename(pdf_name)
-    # real file names use spaces/hyphens ("SERON UNIVERSAL COLLECTION .pdf"); the profile patterns use underscores
-    candidates = (stem, re.sub(r"[\s\-]+", "_", stem))
-    if not os.path.isdir(profile_dir):
-        return None
-    for fn in sorted(os.listdir(profile_dir)):
-        if fn.endswith(".json"):
-            with open(os.path.join(profile_dir, fn), encoding="utf-8") as f:
-                prof = json.load(f)
-            if any(re.search(p, c, re.I) for p in prof.get("pdf_name_patterns", []) for c in candidates):
-                return prof
-    return None
+    """The profile for this PDF. Given a real file path it checks the file name AND the PDF's own text (a name that merely looks
+    right is not enough); given only a name it can only check the name. Details: app/unified_profile_match.py."""
+    from app.unified_profile_match import match_profile
+    return match_profile(pdf_name, profile_dir)["profile"]
 
 
 def _sha256(path: str) -> str:
@@ -171,7 +163,7 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
         images, images_dir = read_fresh_images(catalog_dir, started_ts), os.path.join(catalog_dir, "images")
     from app.unified_bbox_recovery import recover_missing_bboxes   # pure local pixel proof for bbox-less images
     bbox_report = recover_missing_bboxes(pdf_path, images, images_dir)
-    profile = select_profile(os.path.basename(pdf_path))
+    profile = select_profile(str(pdf_path))
     name_dicts: List[Dict[str, Any]] = []
     status = "no_profile_metadata_not_extracted"
     pages_report = None
