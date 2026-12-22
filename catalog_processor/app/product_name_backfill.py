@@ -38,6 +38,7 @@ HANDLED_TYPES = {
     "universal_sizes": {"product", "scene_preview"},
     "morson_grid": {"scene", "grid"},
     "european_ocr": {"spec_vector"},
+    "layout_title": {"product"},
 }
 
 

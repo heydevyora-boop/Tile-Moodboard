@@ -796,7 +796,13 @@ def _with_collection(resolver):
     return wrapped
 
 
+def _layout_title(ctx, doc, page, model, pc):
+    from app.product_name_layout_title import resolve_layout_title      # lazy: only catalogues of this layout need it
+    return resolve_layout_title(ctx, doc, page, model, pc)
+
+
 RESOLVERS = {
+    "layout_title": _with_collection(_layout_title),
     "single_tile": _with_collection(resolve_single_tile),
     "universal_sizes": _with_collection(resolve_universal),
     "morson_grid": _with_collection(resolve_morson),

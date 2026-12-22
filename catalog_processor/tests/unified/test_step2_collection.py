@@ -169,7 +169,7 @@ class ProfilesStep2(unittest.TestCase):
             self.assertIn("DEPRECATED", p["collection_note"])
 
     def test_resolvers_are_all_wrapped(self):
-        self.assertEqual(set(RESOLVERS), {"single_tile", "universal_sizes", "morson_grid", "european_ocr"})
+        self.assertEqual(set(RESOLVERS), {"single_tile", "universal_sizes", "morson_grid", "european_ocr", "layout_title"})
 
 
 @unittest.skipUnless(UPLOADS, "reference PDFs not available")

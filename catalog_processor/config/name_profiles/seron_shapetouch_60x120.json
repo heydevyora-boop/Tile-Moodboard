@@ -1,0 +1,56 @@
+{
+  "catalog_id": "seron_shapetouch_60x120",
+  "description": "Seron Shape Touch and Shape Touch Pro 60x120cm: a detail page per design with the design name as a 24pt title and 'Size :' printed over its value; the caption pages (Seron / ShapeTouch / 60x120cm / ... / NAME) carry no tile of their own.",
+  "pdf_name_patterns": [
+    "Shape_touch",
+    "ShapeTouch"
+  ],
+  "text_signatures": {
+    "all": [
+      "shapetouch",
+      "600x1200mm"
+    ]
+  },
+  "resolver": "layout_title",
+  "brand": "Seron",
+  "catalogue_name": "Seron Shape Touch 60x120",
+  "catalogue_name_source": "PDF title / file name",
+  "static_evidence": {
+    "brand": "printed 'Seron' on the catalogue pages / footer"
+  },
+  "tile": {
+    "min_px": 200,
+    "min_pt": 60,
+    "max_area_frac": 0.9,
+    "dedupe_iou": 0.85
+  },
+  "page_types": [
+    {
+      "type": "product",
+      "when": {
+        "span_size": [
+          23,
+          25
+        ],
+        "text_regex": "Real Tiles Photography",
+        "tile_images_min": 1
+      }
+    }
+  ],
+  "title": {
+    "size": [
+      23,
+      25
+    ]
+  },
+  "labels": {
+    "size": [
+      "Size"
+    ]
+  },
+  "label_max_dx": 30,
+  "label_max_dy": 40,
+  "suspect_tokens": {},
+  "max_pages_without_approval": 5,
+  "notes": "Thickness and finish are not printed on these pages and stay empty."
+}

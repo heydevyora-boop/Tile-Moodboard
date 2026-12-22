@@ -1,0 +1,69 @@
+{
+  "catalog_id": "seron_slab_120x180_july26",
+  "description": "Seron 120x180cm e-catalogue July 26: same page structure as the colour-body slabs but the label row reads Size / Thickness / Finishes and the page carries a 'BACK TO INDEX' link.",
+  "pdf_name_patterns": [
+    "seron_120x180cm_e-catalogue_july"
+  ],
+  "text_signatures": {
+    "all": [
+      "1200x1800mm",
+      "thickness",
+      "random",
+      "finishes",
+      "backtoindex"
+    ]
+  },
+  "resolver": "layout_title",
+  "brand": "Seron",
+  "catalogue_name": "Seron 120x180cm E-Catalogue July 26",
+  "catalogue_name_source": "PDF title / file name",
+  "static_evidence": {
+    "brand": "printed 'Seron' on the catalogue pages / footer"
+  },
+  "tile": {
+    "min_px": 200,
+    "min_pt": 60,
+    "max_area_frac": 0.9,
+    "dedupe_iou": 0.85
+  },
+  "page_types": [
+    {
+      "type": "product",
+      "when": {
+        "span_size": [
+          30,
+          34
+        ],
+        "text_regex": "Thickness",
+        "tile_images_min": 1
+      }
+    }
+  ],
+  "title": {
+    "size": [
+      30,
+      34
+    ],
+    "max_y": 130
+  },
+  "labels": {
+    "size": [
+      "Size"
+    ],
+    "thickness": [
+      "Thickness"
+    ],
+    "finish": [
+      "Finish",
+      "Finishes"
+    ],
+    "body_type": [
+      "Body Type"
+    ]
+  },
+  "label_max_dx": 30,
+  "label_max_dy": 40,
+  "suspect_tokens": {},
+  "max_pages_without_approval": 5,
+  "notes": "Pages without a 32pt title produce no records."
+}
