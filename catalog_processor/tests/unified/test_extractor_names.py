@@ -179,3 +179,51 @@ class WholeRun(NoNet):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TileSize(unittest.TestCase):
+    """The owner's second compulsory field: every row must carry the tile size."""
+
+    def product(self, **kw):
+        p = mock.Mock()
+        p.product_name, p.size, p.flags = "", "", []
+        p.original_page, p.image_index, p.pdf_name = 3, 1, "Adicon Brillo Collection May 2025.pdf"
+        for k, v in kw.items():
+            setattr(p, k, v)
+        return p
+
+    def test_the_size_the_extractor_read_on_the_page_is_used(self):
+        p = self.product()
+        EN.apply_extractor_names([p], {(3, 1): {"page": 3, "image_index": 1, "product_name": "Laurent Gold",
+                                               "dimensions": "800x2400mm"}})
+        self.assertEqual((p.product_name, p.size), ("Laurent Gold", "800x2400mm"))
+        self.assertNotIn(EN.FLAG_SIZE_FROM_NAME, p.flags)
+
+    def test_a_record_the_engine_named_still_gets_its_missing_size(self):
+        """The size is filled on its own: a verified name is no reason to leave the Size column empty."""
+        p = self.product(product_name="Volakas Grigio")
+        rep = EN.apply_extractor_names([p], {(3, 1): {"page": 3, "image_index": 1, "dimensions": "600x1200mm"}})
+        self.assertEqual(p.size, "600x1200mm")
+        self.assertEqual(p.product_name, "Volakas Grigio")              # the engine's name is never touched
+        self.assertEqual(rep["size_filled"], 1)
+
+    def test_the_catalogue_s_own_name_is_the_last_resort_and_is_flagged(self):
+        p = self.product(pdf_name="600x1200mm CATALOGUES/Shape touch Pro 600x1200mm Seron_v5.pdf")
+        EN.apply_extractor_names([p], {})
+        self.assertEqual(p.size, "600x1200mm")
+        self.assertIn(EN.FLAG_SIZE_FROM_NAME, p.flags)                   # the source stays visible in the sheet
+
+    def test_centimetres_in_the_catalogue_name_become_millimetres(self):
+        self.assertEqual(EN.size_from_catalogue_name("Seron 120x180cm 15mm E-Catalogue Feb 24"), "1200x1800mm")
+
+    def test_a_catalogue_name_with_no_size_in_it_leaves_the_size_empty(self):
+        p = self.product()
+        EN.apply_extractor_names([p], {})
+        self.assertEqual(p.size, "")                                    # nothing printed, nothing invented
+        self.assertIsNone(EN.size_from_catalogue_name("Adicon Brillo Collection May 2025"))
+        self.assertIsNone(EN.size_from_catalogue_name("Catalogue 2025"))  # a year is not a tile size
+
+    def test_a_size_already_on_the_record_is_never_overwritten(self):
+        p = self.product(size="800x1600mm")
+        EN.apply_extractor_names([p], {(3, 1): {"page": 3, "image_index": 1, "dimensions": "600x1200mm"}})
+        self.assertEqual(p.size, "800x1600mm")

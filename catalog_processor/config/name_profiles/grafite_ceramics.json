@@ -1,0 +1,74 @@
+{
+  "catalog_id": "grafite_ceramics",
+  "description": "Grafite Ceramics (Nordic Series, Premium Surfaces, Regular Surfaces). Right-hand panel: the product name is printed in the TOP-RIGHT corner on one or two lines, the tile size along the BOTTOM edge on the left of that panel and the finish beside it, the series under them. The owner marked these two fields on three of these catalogues; see tests/names/REFERENCE_CATALOGUES.md.",
+  "pdf_name_patterns": [
+    "GRAFITE",
+    "NORDIC[ _-]*SERIES",
+    "1200X1800MM[ _-]*PREMIUM[ _-]*SURFACES",
+    "1200X1800MM[ _-]*REGULAR[ _-]*SURFACES"
+  ],
+  "text_signatures": {
+    "any": [
+      "grafiteceramics",
+      "grafite"
+    ]
+  },
+  "resolver": "corner_label",
+  "brand": "Grafite Ceramics",
+  "catalogue_name_source": "PDF title / file name",
+  "regions": {
+    "name": [
+      0.84,
+      0.035,
+      1.0,
+      0.135
+    ],
+    "size": [
+      0.655,
+      0.855,
+      0.9,
+      0.94
+    ],
+    "finish": [
+      0.9,
+      0.855,
+      1.0,
+      0.94
+    ],
+    "series": [
+      0.86,
+      0.94,
+      1.0,
+      0.99
+    ]
+  },
+  "region_evidence": {
+    "name": "page 6 'Nordic' / 'Beige' at x 0.954-0.981, y 0.071-0.104 (owner's red mark)",
+    "size": "page 6 '1200x1800mm' at x 0.746-0.814, y 0.891-0.907 (owner's red mark)",
+    "finish": "page 6 'Frost' at x 0.959-0.981, y 0.891-0.907",
+    "series": "page 6 'Nordic Series' at x 0.926-0.981, y 0.956-0.972"
+  },
+  "tile": {
+    "min_px": 300,
+    "min_pt": 40,
+    "max_area_frac": 0.45
+  },
+  "page_types": [
+    {
+      "type": "product",
+      "when": {
+        "tile_images_min": 1
+      }
+    }
+  ],
+  "ocr": {
+    "dpi": 400,
+    "accept_confidence": 0.95,
+    "review_confidence": 0.6
+  },
+  "max_pages_without_approval": 7,
+  "static_evidence": {
+    "brand": "page 6 right panel logo 'Grafite ceramics'; the scanned catalogues carry the same panel"
+  },
+  "name_lines": 2
+}

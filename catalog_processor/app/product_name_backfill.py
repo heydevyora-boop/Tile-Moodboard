@@ -40,6 +40,7 @@ HANDLED_TYPES = {
     "european_ocr": {"spec_vector"},
     "layout_title": {"product"},
     "caption_panels": {"panels"},
+    "corner_label": {"product"},
 }
 
 

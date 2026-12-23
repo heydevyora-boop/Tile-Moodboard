@@ -18,6 +18,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
+#: written on a row whose tile size could only be taken from the catalogue's own name, never off the page itself
+FLAG_SIZE_FROM_NAME = "size_from_catalogue_name"
 #: method and flag written on a record filled from the extractor's reading
 METHOD = "extractor"
 FLAG = "name_read_by_image_extractor"
@@ -33,6 +35,7 @@ PLACEHOLDERS = frozenset({"unknown", "none", "null", "n/a", "na", "nil", "untitl
 
 _SIZE_ONLY = re.compile(r"^\s*\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?\s*(?:mm|cm|m|ft|inch|in)?\s*$", re.I)
 _SIZE_IN_TEXT = re.compile(r"\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?\s*(?:mm|cm)?", re.I)
+_SIZE_WITH_UNIT = re.compile(r"(\d{2,4}(?:\.\d+)?)\s*[x×*]\s*(\d{2,4}(?:\.\d+)?)\s*(mm|cm)?", re.I)
 _FILLER = frozenset({"collection", "catalogue", "catalog", "series", "tiles", "tile", "ceramics", "ceramic", "vitrified",
                      "porcelain", "slab", "slabs", "edition", "book", "ltd", "pvt", "india", "the", "and", "of", "new"})
 
@@ -71,8 +74,26 @@ def first_size(dimensions: Any) -> Optional[str]:
 def name_fields(record: Mapping[str, Any], *, catalogue_text: Any = None) -> Dict[str, Any]:
     """What may be taken from one extractor record: a usable product name, and the size it printed with it."""
     name = usable_name(record.get("product_name"), catalogue_text=catalogue_text, brand=record.get("brand"))
-    return {"product_name": name, "size": first_size(record.get("dimensions")) if name else None,
+    return {"product_name": name, "size": first_size(record.get("dimensions")),
             "confidence": record.get("confidence")}
+
+
+def size_from_catalogue_name(text: Any) -> Optional[str]:
+    """The tile size the catalogue states in its own name: '600x1200mm CATALOGUES' -> '600x1200mm'.
+
+    The owner's rule is that the tile size must never be missing. Where neither the engine nor the extractor read one
+    off the page, the catalogue's own name is still printed evidence -- it is the size that catalogue is for. It is a
+    last resort only: anything read from the page itself wins, and the row is flagged so the source stays visible.
+    """
+    m = _SIZE_WITH_UNIT.search(str(text or ""))
+    if not m:
+        return None
+    w, h, unit = float(m.group(1)), float(m.group(2)), (m.group(3) or "mm").lower()
+    if unit == "cm":                                             # '120x180cm' is the same tile as '1200x1800mm'
+        w, h = w * 10, h * 10
+    if not (50 <= w <= 4000 and 50 <= h <= 4000):                # a year or a code, not a tile
+        return None
+    return f"{int(w)}x{int(h)}mm"
 
 
 def key_of(record: Mapping[str, Any]) -> Optional[Tuple[int, int]]:
@@ -94,15 +115,36 @@ def names_by_image(records: Iterable[Mapping[str, Any]]) -> Dict[Tuple[int, int]
     return out
 
 
+def _fill_size(product: Any, rec: Optional[Mapping[str, Any]], catalogue_text: Any, report: Dict[str, int]) -> None:
+    """The tile size, which the owner requires on every row: off the page first, the catalogue's own name last."""
+    if (getattr(product, "size", None) or "").strip():
+        return
+    size = first_size((rec or {}).get("dimensions")) if rec else None     # what the extractor read on this page
+    if size:
+        product.size = size
+        report["size_filled"] += 1
+        return
+    size = size_from_catalogue_name(catalogue_text) or size_from_catalogue_name(getattr(product, "pdf_name", None))
+    if size:
+        product.size = size
+        if FLAG_SIZE_FROM_NAME not in product.flags:
+            product.flags.append(FLAG_SIZE_FROM_NAME)
+        report["size_from_name"] += 1
+
+
 def apply_extractor_names(products: Iterable[Any], by_image: Mapping[Tuple[int, int], Mapping[str, Any]], *,
                           catalogue_text: Any = None, enabled: bool = True, mark_unnamed: bool = True) -> Dict[str, int]:
     """Fill the Product Name of records the engine could not name, from the extractor's own reading of the same picture.
 
-    A record the engine named is never touched. Returns what happened, for the run's report.
+    A record the engine named is never touched. The tile size is filled on every record that has none, whoever named
+    it. Returns what happened, for the run's report.
     """
-    report = {"filled": 0, "already_named": 0, "no_reading": 0, "refused": 0, "unnamed": 0}
+    report = {"filled": 0, "already_named": 0, "no_reading": 0, "refused": 0, "unnamed": 0,
+              "size_filled": 0, "size_from_name": 0}
     unnamed = []
     for p in products or ():
+        rec0 = by_image.get((int(getattr(p, "original_page", 0) or 0), int(getattr(p, "image_index", 0) or 0)))
+        _fill_size(p, rec0 if isinstance(rec0, Mapping) else None, catalogue_text, report)
         if (getattr(p, "product_name", None) or "").strip():
             report["already_named"] += 1
             continue

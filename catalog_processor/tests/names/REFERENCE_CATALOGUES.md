@@ -22,6 +22,42 @@ Initial test pages: `tests/names/catalogs.json`.
 - Morson: text layer; captions under tiles/columns/blocks; "Shown Tile" scene pages; one caption for many tiles is assigned only with evidence ("Faces" count == tiles), otherwise needs_review with candidate only; keep printed spellings (Artic/Arctic, Send), flag typos; fi/fl ligature glitches repaired in a separate field, raw text kept.
 - European: NO text layer (vector outlines). OCR (tesseract) primary; Gemini only as fallback when OCR low confidence/ambiguous; spec table (series, size, thickness, finish) + thumbnail colour labels (FERN, PEACOCK); series / colour / size in separate fields; first test limited to 5 pages.
 
+## Grafite Ceramics — the owner marked the two compulsory fields (23 Dec 2026)
+
+The owner sent three of their own catalogues with the product name and the tile size circled in red, and asked that
+these two fields be read on every catalogue, whichever method reads the page:
+
+| Catalogue (PDF) | Pages | Text layer |
+|---|---|---|
+| `Nordic Series - Grafite Ceramics` | 13 | yes |
+| `1200X1800MM PREMIUM SURFACES G 1` | 64 | no (scanned) |
+| `1200X1800MM REGULAR SURFACES G 1` | 98 | no (scanned) |
+
+All three share one layout. The right-hand panel of each product page carries, as fractions of the page:
+
+| Field | Where it is printed | Measured on Nordic p6 |
+|---|---|---|
+| **Product name** (circled) | top-right corner, one or two lines | `Nordic` / `Beige` at x 0.954-0.981, y 0.071-0.104 |
+| **Tile size** (circled) | bottom edge, left of the panel | `1200x1800mm` at x 0.746-0.814, y 0.891-0.907 |
+| Finish | bottom edge, right of the panel | `Frost` at x 0.959-0.981, y 0.891-0.907 (`PGVT` on the Regular Surfaces pages) |
+| Series | under the finish | `Nordic Series` at x 0.926-0.981, y 0.956-0.972 |
+| (ignore) | `LIVE PHOTO` / `Tap Here` badge, brand logo | furniture, never a name |
+
+This is `config/name_profiles/grafite_ceramics.json`, resolver `corner_label` (`app/product_name_corner_label.py`).
+The regions live in the profile, not in code, so the same layout can be reused for other brands that print this way.
+
+Read with the PDF's own text layer when there is one, otherwise OCR with the Gemini label fallback. Measured on
+pages 6-9 of each file, OCR only (no Gemini key in the test environment), on the RED-MARKED copies the owner sent --
+the red ovals sit on top of the printed name, which is why the Premium Surfaces readings below are weak; the real
+catalogue files carry no such marks:
+
+| Catalogue | Name read | Size read |
+|---|---|---|
+| Nordic Series | 4 of 4 (`Nordic Beige`, `Nordic Bianco`, `Nordic Brown`, `Nordic Grey`), verified from the text layer | 4 of 4 |
+| Regular Surfaces | 3 of 4 (`Antique Marble`, `Borghini White`, `Calacatta`) | 4 of 4 |
+| Premium Surfaces | 1 of 4 (`Platinum Brow`) | 4 of 4 |
+
+
 ## Standing rules (from the user)
 - Work only on branch `data/moodboard-data`. Push nothing anywhere else. Do not commit or push without explicit permission.
 - Never modify: app/image_extractor.py, catalog_pipeline.py, gemini_service.py, backend_sync.py, google_*.py, main_step6_complete.py.

@@ -86,6 +86,12 @@ def match_profile(pdf: str, profile_dir: Optional[str] = None) -> Dict[str, Any]
                 hits.append({"profile": prof, "evidence": [f"file name matches {pid} (PDF text not readable: filename only)"],
                              "basis": "filename_only"})
             continue
+        if sig and not (sample["text"] or "").strip():       # a scanned, text-less catalogue: nothing to check a
+            if by_name:                                       # signature against, so the file name is all there is
+                hits.append({"profile": prof, "evidence": [f"file name matches {pid}; this PDF has no text layer at all, "
+                                                           "so the profile's text signature could not be checked"],
+                             "basis": "filename_only"})
+            continue
         if sig:
             r = _signature_result(sig, sample["text"])
             if r["ok"]:
