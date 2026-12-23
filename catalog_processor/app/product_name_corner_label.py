@@ -72,6 +72,50 @@ def _name_from_corner(text: Optional[str]) -> Optional[str]:
     return out or None
 
 
+def _not_the_maker(name: Optional[str], ctx) -> Optional[str]:
+    """None when the corner gave the maker's name or the catalogue's own title instead of the product's.
+
+    The corner holds the brand logo as well as the label, so a reading can come back as 'Grafite ceramics',
+    'Grafite' or 'Premium Surfaces'. The shared rules refuse those for every other reader; the corner reader
+    passes through them too, so no row ever takes the brand as its Product Name.
+    """
+    from app.product_name_rules import _brand_words, plausible_label
+    brand = (ctx.profile or {}).get("brand")
+    out = plausible_label(name, brand=brand)
+    if not out:
+        return None
+    title = _brand_words(getattr(ctx, "pdf_name", "")) | _brand_words((ctx.profile or {}).get("catalogue_name"))
+    if _brand_words(out) and _brand_words(out) <= title:
+        return None
+    return out
+
+
+def _covers(big: str, small: str) -> bool:
+    """True when `small`'s words appear, in order and next to each other, inside `big`."""
+    b = [w.lower() for w in re.split(r"\s+", clean_ws(big)) if w]
+    s = [w.lower() for w in re.split(r"\s+", clean_ws(small)) if w]
+    if not s or len(s) > len(b):
+        return False
+    return any(b[i:i + len(s)] == s for i in range(len(b) - len(s) + 1))
+
+
+def _merge_lines(parts: Sequence[str]) -> Optional[str]:
+    """Join the lines of the corner, never repeating a reading that another reading already holds.
+
+    The two strips overlap by a hair so that no printed line is cut in half, and a reader looking at the lower
+    strip can see the line above it: it then answers with the WHOLE label. Joining the two answers as they come
+    turns 'Rock' + 'Rock Olive' into 'Rock Rock Olive'. When one reading already contains the other, the longer
+    one IS the label; genuinely different lines ('Essenziale' + 'Grey') are still joined.
+    """
+    kept: List[str] = []
+    for p in parts:
+        if any(_covers(k, p) for k in kept):
+            continue
+        kept = [k for k in kept if not _covers(p, k)]
+        kept.append(p)
+    return clean_ws(" ".join(kept)) or None
+
+
 def _two_line_name(ctx, page, model: PageModel, region: Sequence[float], whole: Dict[str, Any],
                    whole_name: Optional[str]) -> Tuple[Dict[str, Any], Optional[str]]:
     """Read the name corner line by line and keep whichever reading has more of the printed name in it."""
@@ -85,7 +129,7 @@ def _two_line_name(ctx, page, model: PageModel, region: Sequence[float], whole: 
             parts.append(word)
             confs.append(float(r["confidence"]))
         flags += r["flags"]
-    joined = clean_ws(" ".join(parts)) or None
+    joined = _merge_lines(parts)
     if not joined or (whole_name and len(whole_name.split()) >= len(joined.split())):
         return whole, whole_name
     res = {"text": joined, "confidence": min(confs) if confs else 0.0, "method": whole["method"],
@@ -134,6 +178,7 @@ def resolve_corner_label(ctx, doc, page, model: PageModel, pc: PageClass) -> Tup
         # The corner prints the name on two lines ('Calacatta' / 'Bianco'). A single OCR pass over the whole corner
         # often returns the stronger line alone, so read each line in its own strip and keep the fuller reading.
         name_res, name = _two_line_name(ctx, page, model, regions["name"], name_res, name)
+    name = _not_the_maker(name, ctx)
 
     size = None
     if regions.get("size"):
