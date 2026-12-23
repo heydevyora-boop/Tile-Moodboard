@@ -415,6 +415,60 @@ class EveryCatalogueCommand(NoNet):
             self.assertFalse([x for x in strings if "UNIFIED_METADATA" in x], f"{rel} must not interpret the unified flags itself")
 
 
+class ReadBackOnEveryCommand(NoNet):
+    """The owner asked whether `python run_all_catalogs.py` gets the read-back too. Every command must, so every
+    command is driven here -- the USB/folder route, `--pipeline`, `run_catalog.py` and `run_all_catalogs.py`."""
+
+    def each(self):
+        for cls in ROUTES:
+            if cls.available():
+                yield cls(self)
+
+    def test_every_command_reads_each_published_row_back_out_of_the_tab(self):
+        import app.unified_sheets_writer as W
+        for r in self.each():
+            with self.subTest(route=r.name):
+                seen = []
+                real = W.UnifiedSheetsWriter._verify
+
+                def spy(self, valid, rep, _real=real, _seen=seen):
+                    _real(self, valid, rep)
+                    _seen.append(rep.get("verification"))
+
+                with mock.patch.object(W.UnifiedSheetsWriter, "_verify", spy):
+                    c = r.run(dry=False)
+                rows = [row for row in c.svc.tabs.get(M.UPM_TAB_NAME, [])[1:]]
+                self.assertTrue(rows, f"{r.name}: nothing was published")
+                checks = [v for v in seen if v]
+                self.assertTrue(checks, f"{r.name}: no row was read back")
+                verified = [x for v in checks for x in v["verified"]]
+                self.assertEqual([x for v in checks for x in v["failed"]], [], f"{r.name}: a row failed verification")
+                self.assertEqual(len(verified), len(rows), f"{r.name}: not every published row was verified")
+                for x in verified:
+                    self.assertGreaterEqual(x["row"], 2, f"{r.name}: row 1 is the header")
+
+    def test_a_row_that_does_not_arrive_is_not_reported_as_published(self):
+        """Same failure on every command: the append returns success and the tab stays empty."""
+        import app.unified_sheets_writer as W
+        for r in self.each():
+            with self.subTest(route=r.name):
+                seen = []
+                real = W.UnifiedSheetsWriter._verify
+
+                def spy(self, valid, rep, _real=real, _seen=seen):
+                    self.client.get_rows = lambda: []          # the tab reads back empty, whatever the write said
+                    _real(self, valid, rep)
+                    _seen.append(rep.get("verification"))
+
+                with mock.patch.object(W.UnifiedSheetsWriter, "_verify", spy):
+                    c = r.run(dry=False)
+                checks = [v for v in seen if v]
+                self.assertTrue(checks, f"{r.name}: no read-back ran")
+                self.assertTrue([x for v in checks for x in v["failed"]], f"{r.name}: the loss was not reported")
+                self.assertEqual([x for v in checks for x in v["verified"]], [], f"{r.name}: verified a row that is not there")
+                self.assertNotIn("PUBLISH_VERIFIED", c.log)
+
+
 class FlagOffEveryCommand(NoNet):
     def test_disabled_means_extraction_only_and_a_visible_notice(self):
         root = tempfile.mkdtemp(); self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
