@@ -20,6 +20,11 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 #: written on a row whose tile size could only be taken from the catalogue's own name, never off the page itself
 FLAG_SIZE_FROM_NAME = "size_from_catalogue_name"
+#: written on a row whose brand is the one the pipeline resolved for the whole catalogue (its brand folder), not one
+#: read off this page
+FLAG_BRAND_FROM_CATALOGUE = "brand_from_catalogue_folder"
+#: written on a row whose brand nobody could establish. The owner asked for a flag rather than a wrong brand.
+FLAG_BRAND_UNVERIFIED = "brand_not_verified"
 #: method and flag written on a record filled from the extractor's reading
 METHOD = "extractor"
 FLAG = "name_read_by_image_extractor"
@@ -141,19 +146,68 @@ def _fill_size(product: Any, rec: Optional[Mapping[str, Any]], catalogue_text: A
         report["size_from_name"] += 1
 
 
+def usable_brand(brand: Any, *, pdf_name: Any = None) -> Optional[str]:
+    """A brand when the reading really is one, else None.
+
+    `pdf_name` is given only for a brand READ OFF THE PAGE: the owner's rule is that a collection, a series or a
+    surface category is not a brand -- "Grafite Ceramics is the brand; Premium Surfaces is a catalogue category" --
+    and a reading whose words all come from the catalogue's own file name is that title, not the maker. The brand
+    the pipeline resolved for the catalogue is checked without it: it is the brand folder a person arranged, and a
+    brand may of course appear in its own catalogue's file name.
+    """
+    from app.product_name_rules import plausible_brand
+    text = plausible_brand(brand)
+    if not text:
+        return None
+    if pdf_name and _words(text) and _words(text) <= _words(pdf_name):
+        return None                                             # the catalogue's own title, not the maker
+    return text
+
+
+def _fill_brand(product: Any, rec: Optional[Mapping[str, Any]], catalogue_brand: Any, report: Dict[str, int]) -> None:
+    """The Brand column, which was blank on every row the engine had not named.
+
+    Order: what the engine read (never touched here) -> the brand the pipeline resolved for this catalogue, which
+    is the brand folder its images were uploaded into -> the extractor's own reading of this page, when that is a
+    brand at all. Nothing else; a row with no brand is flagged, never filled with a guess.
+    """
+    if (getattr(product, "brand", None) or "").strip():
+        return
+    pdf_name = getattr(product, "pdf_name", None)
+    brand = usable_brand(catalogue_brand)        # the brand folder: a person arranged it, so the title rule is not applied
+    if brand:
+        product.brand = brand
+        if FLAG_BRAND_FROM_CATALOGUE not in product.flags:
+            product.flags.append(FLAG_BRAND_FROM_CATALOGUE)
+        report["brand_from_catalogue"] += 1
+        return
+    brand = usable_brand((rec or {}).get("brand"), pdf_name=pdf_name) if rec else None
+    if brand:
+        product.brand = brand
+        report["brand_filled"] += 1
+        return
+    if FLAG_BRAND_UNVERIFIED not in product.flags:
+        product.flags.append(FLAG_BRAND_UNVERIFIED)
+        report["brand_unverified"] += 1
+
+
 def apply_extractor_names(products: Iterable[Any], by_image: Mapping[Tuple[int, int], Mapping[str, Any]], *,
-                          catalogue_text: Any = None, enabled: bool = True, mark_unnamed: bool = True) -> Dict[str, int]:
+                          catalogue_text: Any = None, enabled: bool = True, mark_unnamed: bool = True,
+                          catalogue_brand: Any = None) -> Dict[str, int]:
     """Fill the Product Name of records the engine could not name, from the extractor's own reading of the same picture.
 
     A record the engine named is never touched. The tile size is filled on every record that has none, whoever named
     it. Returns what happened, for the run's report.
     """
     report = {"filled": 0, "already_named": 0, "no_reading": 0, "refused": 0, "unnamed": 0,
-              "size_filled": 0, "size_from_name": 0}
+              "size_filled": 0, "size_from_name": 0,
+              "brand_filled": 0, "brand_from_catalogue": 0, "brand_unverified": 0}
     unnamed = []
     for p in products or ():
         rec0 = by_image.get((int(getattr(p, "original_page", 0) or 0), int(getattr(p, "image_index", 0) or 0)))
-        _fill_size(p, rec0 if isinstance(rec0, Mapping) else None, catalogue_text, report)
+        rec0 = rec0 if isinstance(rec0, Mapping) else None
+        _fill_size(p, rec0, catalogue_text, report)
+        _fill_brand(p, rec0, catalogue_brand, report)
         if (getattr(p, "product_name", None) or "").strip():
             report["already_named"] += 1
             continue

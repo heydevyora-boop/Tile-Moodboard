@@ -65,6 +65,30 @@ def plausible_label(text: Any, *, brand: Any = None) -> Optional[str]:
     return t
 
 
+def plausible_brand(text: Any) -> Optional[str]:
+    """The text when it can be a brand, else None.
+
+    A brand is not a product name and does not follow the same rules: most tile makers have "Ceramics", "Granito"
+    or "Industries" in their name, and those words are refused in a product name precisely because they belong to
+    the maker. What a brand is still never: a size, a thickness, a badge, a web address, a phone number, a page
+    number, a file-name token, or a sentence.
+    """
+    t = re.sub(r"\s+", " ", str(text or "")).strip(" \t\r\n-|/:•·")
+    if len(t) < 2 or len(t) > 48 or not re.search(r"[A-Za-z]{2}", t):
+        return None
+    if len(t.split()) > 5:
+        return None
+    if FURNITURE.search(t) or FURNITURE_WORD.match(t):
+        return None
+    if SIZE_RE.search(t) or THICKNESS_RE.match(t):
+        return None
+    if re.fullmatch(r"[\d\W_]+", t):
+        return None
+    if len(t.split()) == 1 and re.search(r"[A-Za-z][._/\\][A-Za-z]", t):
+        return None                                             # 'touch.Shape': a file name, not a maker
+    return t
+
+
 def size_in(text: Any) -> Optional[Dict[str, str]]:
     """'1200x1800mm' / '120x180cm' -> {'size': '1200x1800mm', 'raw': <as printed>}; None when nothing size-like.
 

@@ -47,6 +47,23 @@ KIND_HINTS = {
 }
 
 
+def as_answer(parsed: object) -> Dict[str, object]:
+    """One answer object out of whatever JSON came back. Never raises on a shape we did not expect.
+
+    The model is asked for a JSON object and usually sends one. It sometimes sends a LIST of objects instead (one
+    per crop it thinks it saw), and `{}.get` on a list is an AttributeError that used to abort reading a whole
+    page: "names not read (AttributeError: 'list' object has no attribute 'get')". A list means the first object in
+    it; anything that is not an object at all means nothing was read, which the caller already handles.
+    """
+    if isinstance(parsed, dict):
+        return parsed
+    if isinstance(parsed, list):
+        for item in parsed:
+            if isinstance(item, dict):
+                return item
+    return {}
+
+
 @dataclass
 class GeminiResult:
     available: bool
@@ -134,7 +151,7 @@ def read_label(
             contents=[types.Part.from_bytes(data=buf.getvalue(), mime_type="image/png"), prompt],
             config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
         )
-        data = json.loads(getattr(resp, "text", "") or "{}")
+        data = as_answer(json.loads(getattr(resp, "text", "") or "{}"))
     except Exception as exc:
         stats.errors += 1
         return GeminiResult(available=True, error=f"{type(exc).__name__}")
@@ -220,7 +237,7 @@ def read_page_fields(
                 contents=[types.Part.from_bytes(data=buf.getvalue(), mime_type="image/png"), PAGE_PROMPT],
                 config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
             )
-            answers.append(json.loads(getattr(resp, "text", "") or "{}"))
+            answers.append(as_answer(json.loads(getattr(resp, "text", "") or "{}")))
             stats.answered += 1
         except Exception as exc:  # noqa: BLE001 -- reported; the page is simply left unread
             stats.errors += 1

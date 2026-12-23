@@ -300,8 +300,20 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
                                           "records": len(r["products"]), "join": r["join"],
                                           "page_scope": r["page_scope"]}
     from app.unified_extractor_names import apply_extractor_names   # catalogues with no profile: the extractor's own reading
-    fill = apply_extractor_names(all_products, extractor_names or {}, enabled=extractor_names_allowed(env),
-                                 mark_unnamed=rows_without_name_allowed(env))
+    def _brand_of(product: Any) -> Optional[str]:
+        if not brand_fn:
+            return None
+        try:
+            return brand_fn(pdf_of.get(getattr(product, "unified_id", None), ""))
+        except Exception:  # noqa: BLE001 -- a brand we cannot resolve is left empty, never guessed
+            return None
+
+    fill = {"filled": 0, "unnamed": 0, "brand_from_catalogue": 0, "brand_unverified": 0}
+    for _p in all_products:          # per product: each PDF of this run has its own brand folder
+        one = apply_extractor_names([_p], extractor_names or {}, enabled=extractor_names_allowed(env),
+                                    mark_unnamed=rows_without_name_allowed(env), catalogue_brand=_brand_of(_p))
+        for k in fill:
+            fill[k] += one[k]
     if fill["filled"]:
         print(f"[unified-metadata] Product Name taken from the image extractor's reading for {fill['filled']} record(s) "
               f"(Method 'extractor', Verification Status 'needs_review')")

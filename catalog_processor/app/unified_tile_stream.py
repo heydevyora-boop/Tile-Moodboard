@@ -74,6 +74,19 @@ class TileStreamer:
             except Exception:  # noqa: BLE001 -- unknown page count: do not block
                 pass
 
+    def _catalogue_brand(self) -> Optional[str]:
+        """The brand the pipeline resolved for this catalogue -- the Drive brand folder its images go into.
+
+        It is the brand the run prints as 'Brand : ...', so the sheet's Brand column says the same as Drive.
+        """
+        fn = self.kw.get("brand_fn")
+        if not fn:
+            return None
+        try:
+            return fn(self.pdf)
+        except Exception:  # noqa: BLE001 -- a brand we cannot resolve is left empty, never guessed
+            return None
+
     def _page_reader_allowed(self) -> bool:
         """Gemini reads a WHOLE page only for a catalogue with no profile of its own, and only one with no text layer.
 
@@ -179,7 +192,8 @@ class TileStreamer:
                                          enabled=self.hook.extractor_names_allowed(self.env),
                                          # blocked by the page cap means the names were never READ, not that none is printed:
                                          # that tile waits for UNIFIED_METADATA_ALLOW_FULL instead of taking an empty row
-                                         mark_unnamed=self.hook.rows_without_name_allowed(self.env) and not self.blocked)
+                                         mark_unnamed=self.hook.rows_without_name_allowed(self.env) and not self.blocked,
+                                         catalogue_brand=self._catalogue_brand())
             if fill["filled"] and not self._said_extractor_name:
                 self._said_extractor_name = True
                 say(f"[unified-metadata] {os.path.basename(self.pdf)}: Product Name taken from the image extractor's own "
