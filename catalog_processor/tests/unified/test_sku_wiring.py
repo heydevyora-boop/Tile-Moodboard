@@ -141,9 +141,14 @@ class JoinCollection(unittest.TestCase):
                        collection_printed="Craft Collection", collection_evidence="caller: page 3")
         self.assertEqual((r.collection, r.collection_source), ("Craft Collection", "caller: page 3"))
 
-    def test_uncertain_record_gets_no_name_and_no_sku(self):
+    def test_an_unconfirmed_name_is_written_but_its_sku_waits(self):
+        """The name reaches the sheet; the commercial code does not, until a person confirms the name."""
         r = self._join({"status": "needs_review", "collection": "Universal Collection", "collection_raw": "c",
                         "collection_source_page": 2})
-        self.assertIsNone(r.product_name)
+        self.assertEqual(r.product_name, "ORACLE")
+        self.assertIn("name_needs_review", r.flags)
         apply_skus_to_products([r])
         self.assertIsNone(r.product_code)
+        self.assertEqual(r.sku_status, "name_not_confirmed")
+        self.assertTrue(r.sku_candidate)                       # kept, so confirming the name needs no re-reading
+        self.assertTrue(any("not confirmed" in i for i in r.sku_issues))

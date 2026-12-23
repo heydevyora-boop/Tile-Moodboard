@@ -102,17 +102,23 @@ class LegacyTextCannotReachTheSheet(unittest.TestCase):
         self.assertNotIn("LEGACY", repr(svc.tabs[M.UPM_TAB_NAME]))
         self.assertTrue(any(x["page"] == 9 for x in rep["rejected"]))
 
-    def test_uncertain_metadata_is_never_promoted_and_never_written_nameless(self):
+    def test_a_name_read_is_written_and_one_never_read_is_still_held_back(self):
         names = [name("r1", 8, (0, 0, 100, 100), "Craft Dior Thunder", status="needs_review"),
                  name("r2", 9, (0, 0, 100, 100), None, status="needs_review", candidate_names=["Craft Iris Gre?"])]
         svc, rep, products = run_chain(self.images, names)
-        # an uncertain name is not promoted to Product Name, and a record with no printed Product Name is HELD BACK:
-        # nothing is written for it, no candidate / legacy text is used, and the reason is reported.
-        self.assertEqual([p.product_name for p in products], [None, None])
-        self.assertEqual(rep["inserted"], 0)
-        self.assertEqual(sorted(x["page"] for x in rep["rejected"]), [8, 9])
+        # page 8: the name was READ off the catalogue, so it reaches the sheet, marked for a person to confirm.
+        # page 9: nothing was read -- the candidate is NOT promoted, no legacy text fills the gap, and the row is
+        # held back with its reason reported.
+        self.assertEqual([p.product_name for p in products], ["Craft Dior Thunder", None])
+        self.assertEqual(rep["inserted"], 1)
+        self.assertEqual([x["page"] for x in rep["rejected"]], [9])
         self.assertTrue(all("Product Name" in " ".join(x["reasons"]) for x in rep["rejected"]))
-        self.assertEqual(svc.tabs[M.UPM_TAB_NAME][1:] if svc.tabs.get(M.UPM_TAB_NAME) else [], [])
+        rows = rows_by_uid(svc)
+        self.assertEqual(rows["cat:p008:i01"]["Product Name"], "Craft Dior Thunder")
+        self.assertEqual(rows["cat:p008:i01"]["Verification Status"], "needs_review")
+        self.assertNotIn("cat:p009:i01", rows)
+        self.assertNotIn("Craft Iris Gre?", repr(svc.tabs[M.UPM_TAB_NAME]))
+        self.assertNotIn("LEGACY", repr(svc.tabs[M.UPM_TAB_NAME]))
 
     def test_printed_spelling_is_preserved_exactly(self):
         odd = "Craft  Bottochino  (Natural)"

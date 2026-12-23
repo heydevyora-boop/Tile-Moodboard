@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from app.unified_sku import assign_skus, load_dictionary
+from app.unified_join import FLAG_NAME_NEEDS_REVIEW
+from app.unified_sku import ST_UNCONFIRMED_NAME, assign_skus, load_dictionary
 
 
 def sku_fields(rec) -> Dict[str, Any]:
@@ -39,6 +40,13 @@ def apply_skus_to_products(products: Iterable[Any], dic: Optional[Dict[str, Any]
         p.product_code, p.sku_status, p.sku_issues, p.sku_candidate, p.sku_repeat_of = None, "not_applicable", [], None, None
     results, report = assign_skus([sku_fields(p) for p in tiles], dic=dic, existing=existing)
     for p, r in zip(tiles, results):
+        if r.sku and FLAG_NAME_NEEDS_REVIEW in (getattr(p, "flags", None) or []):
+            # The Product Name on this row was read but not confirmed, so it is written to the sheet with
+            # needs_review. A SKU is a commercial code that must not change later, so it is held as a candidate
+            # until a person confirms the name -- the owner's rule: never a SKU from unconfirmed metadata.
+            r.candidate_sku, r.sku = r.sku, None
+            r.status = ST_UNCONFIRMED_NAME
+            r.issues = list(r.issues) + ["product name read but not confirmed (flag name_needs_review)"]
         p.product_code = r.sku
         p.sku_status = r.status
         p.sku_issues = list(r.issues)

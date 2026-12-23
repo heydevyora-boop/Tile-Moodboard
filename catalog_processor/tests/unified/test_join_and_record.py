@@ -65,11 +65,27 @@ class Association(unittest.TestCase):
         self.assertEqual(out[0].candidate_names, ["Bali Stone Black"])
         self.assertEqual(out[0].verification_status, "needs_review")
 
-    def test_name_with_needs_review_status_is_not_promoted(self):
+    def test_a_name_read_but_not_confirmed_is_still_written_and_marked(self):
+        """The owner's rule: Product Name must reach the sheet. The doubt is carried, not the blank."""
         out, _ = run([img(10, 1, "a", (0, 0, 100, 100))],
                      [nr("r1", 10, (0, 0, 100, 100), name="Grace Stone Brown", status="needs_review")])
+        self.assertEqual(out[0].product_name, "Grace Stone Brown")
+        self.assertEqual(out[0].verification_status, "needs_review")
+        self.assertIn("name_needs_review", out[0].flags)
+        self.assertIn("Grace Stone Brown", out[0].candidate_names)
+
+    def test_two_readings_that_contradict_each_other_are_still_held_back(self):
+        """One unconfirmed reading is what the page says; two that differ would mean choosing between them."""
+        out, _ = run([img(10, 1, "a", (0, 0, 100, 100))],
+                     [nr("r1", 10, (0, 0, 100, 100), name="Grace Stone Brown", status="needs_review",
+                         flags=["gemini_reads_disagree:name"])])
         self.assertIsNone(out[0].product_name)
         self.assertIn("Grace Stone Brown", out[0].candidate_names)
+
+    def test_nothing_read_leaves_the_cell_empty(self):
+        out, _ = run([img(10, 1, "a", (0, 0, 100, 100))],
+                     [nr("r1", 10, (0, 0, 100, 100), name=None, status="missing_name")])
+        self.assertIsNone(out[0].product_name)
 
     def test_structural_status_is_preserved_not_upgraded(self):
         out, _ = run([img(15, 1, "a", (0, 0, 100, 100))],

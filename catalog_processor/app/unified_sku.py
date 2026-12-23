@@ -61,6 +61,8 @@ ST_UNMAPPED = "unmapped_values"
 ST_AMBIGUOUS = "ambiguous_finish"
 ST_COLLISION = "collision"
 ST_CONFLICT = "colour_conflict"
+#: every segment was there, but the Product Name itself is not confirmed yet: the SKU waits as a candidate
+ST_UNCONFIRMED_NAME = "name_not_confirmed"
 
 MANDATORY = ("brand", "product_name", "collection", "size", "finish")
 _ABBR_RE = re.compile(r"^[A-Z0-9]{2,4}$")

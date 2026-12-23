@@ -9,8 +9,9 @@ Rules (uncertain => needs_review, never a silent guess):
   * the image has no overlapping name record  -> image_without_metadata, needs_review
   * several name records with DIFFERENT names/sizes claim one image -> conflict,
     names kept only as candidates, needs_review
-  * the name record itself is needs_review / missing_name -> name stays empty
-    (candidates only), needs_review
+  * the name record was read but not confirmed -> the name IS written (Product Name must reach the sheet) and
+    the row carries verification_status=needs_review, the flag name_needs_review and the name in candidates
+  * the name record read nothing at all -> name stays empty, needs_review (never a guess)
   * verified / structural name records keep their own status; the association
     basis (the IoU) is written to the record.
 Duplicates are flagged, never removed (the extractors keep them):
@@ -25,6 +26,15 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.unified_record import UnifiedProduct, set_collection
 
 MIN_IOU = 0.5
+#: the Product Name on this row was read but not confirmed: it is written, and this says a person should check it
+FLAG_NAME_NEEDS_REVIEW = "name_needs_review"
+#: a reading that CONTRADICTS another reading of the same label. One unconfirmed reading is still what the page
+#: says and is written; two readings that differ are not, because writing one would be choosing between them.
+CONTESTED = ("gemini_reads_disagree:name", "ocr_gemini_disagree:name")
+
+
+def contested(rec: Dict[str, Any]) -> bool:
+    return any(f in CONTESTED for f in (rec.get("flags") or []))
 RECOVERED_BBOX_CONFIDENCE_CAP = 0.90   # a recovered position is weaker evidence than an extractor-supplied one
 
 
@@ -131,10 +141,20 @@ def join(images: List[ExtractedImage], name_records: List[Dict[str, Any]], *, ca
             rec.confidence = min(float(rec.confidence), RECOVERED_BBOX_CONFIDENCE_CAP)
         rec.candidate_names = list(nr.get("candidate_names") or [])
         status = nr.get("status") or "needs_review"
-        if status in ("verified", "structural") and nr.get("product_name"):
+        if nr.get("product_name") and not contested(nr):
+            # A name that was READ off the catalogue is written to the row, whatever confidence the reading
+            # carries. The owner's rule is that Product Name must reach the sheet for every product, and the
+            # uncertainty is not lost: it is carried by Verification Status, Candidate Names and the flags, which
+            # is what those columns are for. Nothing is invented here -- a name only reaches this point after the
+            # shared rules refused the brand, the series line, a size, a badge and the rest.
             rec.product_name = nr["product_name"]
-            rec.verification_status = status
-        else:                              # uncertain: the name is NOT assigned
+            if status in ("verified", "structural"):
+                rec.verification_status = status
+            else:
+                rec.verification_status = "needs_review"
+                rec.add_flag(FLAG_NAME_NEEDS_REVIEW)
+                rec.candidate_names = sorted(set(rec.candidate_names) | {nr["product_name"]})
+        else:        # nothing was read, or two readings of the same label differ: never choose one, never guess
             rec.product_name = None
             rec.verification_status = "needs_review"
             if nr.get("product_name"):
