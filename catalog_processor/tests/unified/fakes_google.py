@@ -65,6 +65,15 @@ class FakeGoogleService:
 
         def run():
             for r in body["requests"]:
+                if "deleteDimension" in r:       # --compact: rows are DELETED, never rewritten (Google moves the rest up)
+                    d = r["deleteDimension"]["range"]
+                    if d.get("dimension") != "ROWS":
+                        raise AssertionError("only ROWS may be deleted")
+                    title = next((t for i, t in enumerate(self.tabs) if i == d["sheetId"]), None)
+                    if title is None:
+                        raise AssertionError(f"no tab with sheetId {d['sheetId']}")
+                    del self.tabs[title][d["startIndex"]:d["endIndex"]]
+                    continue
                 if "addSheet" not in r:
                     raise AssertionError(f"unexpected batchUpdate request {list(r)}")
                 title = r["addSheet"]["properties"]["title"]

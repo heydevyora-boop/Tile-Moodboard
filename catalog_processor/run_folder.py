@@ -14,6 +14,9 @@
                                                   product-like pages + last page) in output/profile_samples/, to build its profile from
     python run_folder.py --row PROD-XXXX       -> READ-ONLY: print the row the sheet really holds for that Product ID, with its
                                                  physical row number and its saved Brand / Product Name / Drive link
+    python run_folder.py --compact            -> rows cleared by hand leave EMPTY rows behind, and new products land in that
+                                                 gap in the middle of the tab. This deletes the empty rows only (CSV backup
+                                                 first, asks YES), so every row sits together and new ones go at the end
     python run_folder.py --reset-sheet        -> ONLY when that tab still holds an OLDER layout: saves a local CSV backup, clears
                                                   that one tab and writes the 34-column header (asks YES first; --yes skips)
     python run_folder.py --live "D:\\Seron"      -> real run: Drive upload + rows into UNIFIED_PRODUCT_MASTER (existing
@@ -385,6 +388,53 @@ def show_rows(wanted, say=print) -> list:
     return out
 
 
+def compact_sheet(assume_yes: bool = False, ask=input, say=print) -> dict:
+    """--compact: delete the EMPTY rows of UNIFIED_PRODUCT_MASTER so every row sits together, at the end.
+
+    Rows cleared by hand stay in place as empty rows. Data then sits in two blocks with a gap between them, and a
+    product written into that gap is invisible to anyone scrolling to the end of the sheet. This deletes only the
+    empty rows; Google moves the rest up. Every row that holds anything, and every Product ID, stays as it is.
+    A CSV backup of the whole tab is written here first. Asks for YES.
+    """
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    except ImportError:
+        pass
+    from app.unified_sheets_writer import SpreadsheetConfigError, resolve_spreadsheet_id
+    try:
+        sid = resolve_spreadsheet_id(os.environ, None)
+    except SpreadsheetConfigError as exc:
+        raise SystemExit(str(exc))
+    from app.google_services import get_sheets_service
+    from app.unified_product_master import resolve_worksheet_name
+    from app.unified_sheet_compact import compact_unified_sheet, plan_compaction
+    service = get_sheets_service()
+    tab = resolve_worksheet_name(os.environ)
+    plan = plan_compaction(service, sid, tab)
+    say(f"   tab {plan['tab']}: {plan['rows_with_data']} row(s) with data, last row {plan['last_row']}")
+    if not plan["blank_runs"]:
+        say("   There is no gap: every row is already together. Nothing to do.")
+        return plan
+    say(f"   {plan['blank_rows']} EMPTY row(s) sit between them:")
+    for a, b in plan["blank_runs"][:10]:
+        say(f"      rows {a}-{b}" if b > a else f"      row {a}")
+    if len(plan["blank_runs"]) > 10:
+        say(f"      ... and {len(plan['blank_runs']) - 10} more run(s)")
+    say(f"   After this, the data ends at row {plan['last_row'] - plan['blank_rows']} and new products are written "
+        f"right after it, where you are looking.")
+    if not assume_yes:
+        ans = ask(f"Delete those {plan['blank_rows']} EMPTY row(s) from '{plan['tab']}'? Rows that hold anything are "
+                  f"NOT touched and a CSV backup is saved here first. No other tab is read or written. Type YES (or y): ")
+        if ans.strip().lower() not in ("yes", "y"):
+            raise SystemExit("Cancelled: nothing was changed.")
+    res = compact_unified_sheet(service, sid, tab, backup_dir=os.path.dirname(os.path.abspath(__file__)))
+    say(f"   done: {res['deleted_rows']} empty row(s) deleted, data now ends at row {res['last_row']}, "
+        f"the next product goes to row {res['next_row']}")
+    say(f"   backup: {res['backup']}")
+    return res
+
+
 def main(argv=None) -> None:
     from app.network_hint import friendly_network_errors
     with friendly_network_errors():     # a blocked Google connection is said in words, not a 60-line traceback
@@ -402,6 +452,9 @@ def _main(argv=None) -> None:
     if "--sample" in args:
         rest = [a for a in args if a != "--sample"]
         make_samples(resolve_folder(rest), os.path.join(os.path.dirname(os.path.abspath(__file__)), "output", "profile_samples"))
+        return
+    if "--compact" in args:
+        compact_sheet(assume_yes=("--yes" in args))
         return
     if "--row" in args:
         ids = [a for a in args[args.index("--row") + 1:] if not a.startswith("--")]

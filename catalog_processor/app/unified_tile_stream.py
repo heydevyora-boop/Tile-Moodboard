@@ -34,6 +34,7 @@ class TileStreamer:
         self.outcomes: List[Dict[str, Any]] = []          # one entry per approved image that reached Drive (for the reconciliation)
         self._said_no_names = False
         self._said_extractor_name = False
+        self._said_gap = False            # the "your rows are landing in a gap" note is worth saying once per run
         self._svc: Any = None
         factory = self.kw.get("service_factory")
         if factory is not None:                       # one Sheets service for the whole run, not one per tile
@@ -244,6 +245,13 @@ class TileStreamer:
                     row_no = ok.get("row") if ok else None
                     say(f"[unified-metadata] PUBLISH_VERIFIED {where} ({product_id}) read back from "
                         f"{ver.get('tab')}" + (f" row {row_no}" if row_no else ""))
+                    last = ver.get("last_row")
+                    if row_no and last and last - row_no > 50 and not self._said_gap:
+                        self._said_gap = True
+                        say(f"[unified-metadata] NOTE: that row is {last - row_no} row(s) ABOVE the end of the tab "
+                            f"(the tab reaches row {last}). Rows cleared by hand leave empty rows behind and new "
+                            f"products land in that gap, so the end of the sheet looks empty. To put every row "
+                            f"together: python run_folder.py --compact")
                 self.outcomes.append(dict(out, status="written"))
                 say(f"[unified-metadata] tile {where} -> UNIFIED_PRODUCT_MASTER written ({product_id})")
                 self.done.add((page, idx))

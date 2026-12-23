@@ -431,6 +431,7 @@ class UnifiedSheetsWriter:
             v["failed"] = [{"product_id": u, "row": None, "reason": f"read-back failed: {e}"} for u in want]
             v["checked"] = len(want)
             return
+        v["last_row"] = 1 + len(rows)          # the last row the tab reaches: a verified row far above it is in a gap
         where: Dict[str, Any] = {}
         for n, r in enumerate(rows, start=2):
             uid = str(r[IDX["Product ID"]]).strip() if len(r) > IDX["Product ID"] else ""
