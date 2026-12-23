@@ -18,9 +18,9 @@ That knowledge is what this module looks with. It is NOT a licence to guess:
 
 A catalogue that prints no name at all still publishes its row with an empty Product Name (unified_extractor_names).
 """
-
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -136,6 +136,51 @@ def _gemini_page(ctx, page) -> Dict[str, Any]:
         return {}
     return read_page_fields(imgs, stats=getattr(ctx, "gemini_stats", None), enabled=True,
                             client_factory=getattr(ctx, "gemini_client_factory", None)) or {}
+
+
+#: written on a row whose name a profile could not read and the page reader found
+FLAG_PAGE_READ = "name_read_from_page_image"
+
+
+def fill_names_from_page(ctx, doc, page, model: PageModel, records: List[NameRecord]) -> Dict[str, Any]:
+    """Last resort for a page whose profile read no name: ask the reader to read the WHOLE page.
+
+    A profile reads a fixed corner of the page, which is exact when the catalogue is laid out as the profile
+    says and blind when it is not -- a scanned page, a page whose label sits elsewhere, a corner holding the
+    maker's logo. The owner's rule is that a product name must reach the sheet for ANY catalogue, so when the
+    profile's own reading came back empty the page itself is read, the same way a catalogue with no profile is.
+    Nothing is invented: an answer that is not a product name (the brand, a series line, a size, a badge) is
+    refused by the shared rules and the row keeps its empty name.
+    """
+    unnamed = [r for r in records if not r.product_name]
+    if not unnamed:
+        return {}
+    from app.unified_usb_hook import generic_reader_allowed     # the one switch that governs reading a page image
+    if not generic_reader_allowed(os.environ):
+        return {}
+    was = getattr(ctx, "use_gemini", False)
+    ctx.use_gemini = True             # for THIS read only: a profile run does not otherwise send pages to the reader
+    try:
+        asked = _gemini_page(ctx, page)
+    finally:
+        ctx.use_gemini = was
+    name = plausible_label((asked or {}).get("product_name"), brand=ctx.profile.get("brand"))
+    if name:
+        from app.product_name_rules import _brand_words
+        title = _brand_words(getattr(ctx, "pdf_name", "")) | _brand_words(ctx.profile.get("catalogue_name"))
+        if _brand_words(name) and _brand_words(name) <= title:
+            name = None            # 'Premium Surfaces' out of the catalogue's own title: a category, not a product
+    if not name:
+        return {"page_read": bool(asked), "page_read_name": None}
+    where = (asked or {}).get("where") or "page reader"
+    for rec in unnamed:
+        rec.product_name, rec.method = name, "Gemini"
+        rec.confidence = 0.7 if (asked or {}).get("agreed") else 0.6
+        rec.raw_text["product_name"] = (asked or {}).get("product_name")
+        rec.status = STATUS_NEEDS_REVIEW                     # read off the picture, not off a profile: a person checks it
+        rec.evidence = f"printed label read from the page image, {where} (the profile's own reading found none)"
+        rec.add_flag(FLAG_PAGE_READ)
+    return {"page_read": True, "page_read_name": name, "page_read_filled": len(unnamed), "page_read_where": where}
 
 
 def resolve_generic_page(ctx, doc, page, model: PageModel, pc: PageClass) -> Tuple[List[NameRecord], Dict]:

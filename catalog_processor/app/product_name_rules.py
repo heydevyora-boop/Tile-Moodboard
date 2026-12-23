@@ -37,6 +37,11 @@ def _key(text: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
 
 
+def _brand_words(value: Any) -> set:
+    """The words of a name, lower-cased, without punctuation: for comparing a label against the brand."""
+    return {w for w in re.split(r"[^A-Za-z0-9]+", str(value or "").lower()) if w}
+
+
 def plausible_label(text: Any, *, brand: Any = None) -> Optional[str]:
     """The text when it can be a printed product name, else None. Refuses; never repairs.
 
@@ -58,6 +63,8 @@ def plausible_label(text: Any, *, brand: Any = None) -> Optional[str]:
         return None
     if brand and _key(t) == _key(brand):
         return None
+    if brand and _brand_words(t) and _brand_words(t) <= _brand_words(brand):
+        return None            # 'Grafite' out of 'Grafite Ceramics': a piece of the maker's name, not a product
     if len(t.split()) == 1 and t.lower().strip(".") in FINISH_WORDS:
         return None
     if len(t.split()) == 1 and re.search(r"[A-Za-z][._/\\][A-Za-z]", t):

@@ -102,6 +102,14 @@ def run_catalog(
                                   "tile_images": pc.tile_images, "has_text": model.has_text}
         if pc.type in handled:
             recs, notes = resolver(ctx, doc, page, model, pc)
+            if any(not r.product_name for r in recs) and profile["resolver"] != "generic_page":
+                # The profile read this page and found no name. The owner's rule is that a product name must
+                # reach the sheet for every catalogue, so the page itself is read before the row is given up.
+                from app.product_name_generic_page import fill_names_from_page
+                try:
+                    notes = dict(notes or {}, **fill_names_from_page(ctx, doc, page, model, recs))
+                except Exception as exc:  # noqa: BLE001 -- a page that cannot be read leaves the names as they were
+                    notes = dict(notes or {}, page_read_error=f"{type(exc).__name__}: {exc}")
             records.extend(recs)
             report["records"] = [r.record_id for r in recs]
             report["notes"] = notes
