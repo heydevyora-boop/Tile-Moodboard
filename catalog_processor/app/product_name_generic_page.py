@@ -32,47 +32,10 @@ from app.product_name_schema import NameRecord, STATUS_MISSING, STATUS_NEEDS_REV
 #: written on every record this resolver makes: the catalogue had no profile describing its layout
 FLAG = "read_without_profile"
 
-SIZE_RE = re.compile(r"(\d{2,4}(?:\.\d+)?)\s*[xX\u00d7*]\s*(\d{2,4}(?:\.\d+)?)\s*(mm|cm)?", re.I)
-THICKNESS_RE = re.compile(r"^\s*\d+(?:\.\d+)?\s*mm\s*$", re.I)
-#: page furniture that is printed next to names but never is one
-FURNITURE = re.compile(r"(live\s*photo|tap\s*here|scan\s*here|www\.|http|@|\+\d|®|™|follow us|made in|page\s*\d+)", re.I)
-#: the same furniture when the text layer splits it into single words ('LIVE' / 'PHOTO' on two lines)
-FURNITURE_WORD = re.compile(r"^(live|photo|tap|here|scan|new|available|also|in|size|sizes|finish|thickness)$", re.I)
-SERIES_WORDS = re.compile(r"\b(series|collection|catalogue|catalog|edition|ceramics|ceramic|granito|tiles|exports|"
-                          r"industries|pvt|ltd|llp|inc)\b", re.I)
-
-
-def plausible_label(text: Any, *, brand: Any = None) -> Optional[str]:
-    """The text of a line when it can be a product name, else None. Rejects, never repairs."""
-    t = clean_ws(str(text or "")).strip(" \t\r\n-|/:•·")
-    if len(t) < 3 or len(t) > 48:
-        return None
-    if not re.search(r"[A-Za-z]{2}", t):
-        return None
-    if len(t.split()) > 5:                                    # a sentence, not a label
-        return None
-    if FURNITURE.search(t) or SERIES_WORDS.search(t) or FURNITURE_WORD.match(t):
-        return None
-    if SIZE_RE.search(t) or THICKNESS_RE.match(t):            # a size or a thickness names no product
-        return None
-    if re.fullmatch(r"[\d\W_]+", t):
-        return None
-    if brand and re.sub(r"[^a-z0-9]+", "", t.lower()) == re.sub(r"[^a-z0-9]+", "", str(brand).lower()):
-        return None
-    return t
-
-
-def size_in(text: Any) -> Optional[Dict[str, str]]:
-    """'1200x1800mm' / '120x180cm' -> {'size': '1200x1800mm', 'raw': <as printed>}; None when nothing size-like."""
-    m = SIZE_RE.search(str(text or ""))
-    if not m:
-        return None
-    w, h, unit = float(m.group(1)), float(m.group(2)), (m.group(3) or "mm").lower()
-    if unit == "cm":
-        w, h = w * 10, h * 10
-    if not (50 <= w <= 4000 and 50 <= h <= 4000):
-        return None
-    return {"size": f"{int(w)}x{int(h)}mm", "raw": clean_ws(m.group(0))}
+# The rules live in product_name_rules so that every reader -- this one, and the extractor reading in
+# unified_extractor_names -- refuses the same things. They are re-exported here for the callers that had them.
+from app.product_name_rules import (FINISH_WORDS, FURNITURE, FURNITURE_WORD, SERIES_WORDS, SIZE_RE,  # noqa: E402
+                                    THICKNESS_RE, plausible_label, size_in)
 
 
 def _lines(model: PageModel) -> List[Dict[str, Any]]:

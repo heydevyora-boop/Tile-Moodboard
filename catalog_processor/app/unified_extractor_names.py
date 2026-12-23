@@ -49,13 +49,22 @@ def _words(text: Any) -> set:
 
 
 def usable_name(name: Any, *, catalogue_text: Any = None, brand: Any = None) -> Optional[str]:
-    """The extractor's reading when it really names a product, else None. Never repairs or invents a name."""
+    """The extractor's reading when it really names a product, else None. Never repairs or invents a name.
+
+    A row the sheet shows with Method `extractor` passes exactly the same rules as one the engine read: the
+    owner asked for that. app/product_name_rules.py holds them, learned from the catalogues they marked --
+    a series or catalogue line, a badge, a web address, a bare surface word and a sentence are all refused here
+    as they are there. A refused reading leaves the Product Name column empty; the row is still published.
+    """
+    from app.product_name_rules import plausible_label
     text = re.sub(r"\s+", " ", str(name or "")).strip(" \t\r\n-|/")
     if len(text) < 2 or _key(text) in PLACEHOLDERS or not re.search(r"[a-z]", text, re.I):
         return None
     if _SIZE_ONLY.match(text):                                   # "600x1200mm" is a size, not a product
         return None
     if brand and _key(text) == _key(brand):                      # the brand alone names no product
+        return None
+    if plausible_label(text, brand=brand) is None:               # the same rules every other reader applies
         return None
     words = _words(text)
     if not words:                                                # nothing but filler ("Collection", "Tiles")

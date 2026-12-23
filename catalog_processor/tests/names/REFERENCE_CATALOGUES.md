@@ -88,6 +88,25 @@ read from the text layer, size `1200x1800mm` on every row. The two scanned files
 environment has no key for.
 
 
+## The same rules on the extractor's reading
+
+The owner: "same goes for extractor method na jo sheet mai mention h". A row the sheet shows with Method
+`extractor` is a name the IMAGE EXTRACTOR read off the picture it had just cropped, not one the engine read. It now
+passes exactly the rules above, which live in one module, `app/product_name_rules.py`, imported by the generic
+reader and by `unified_extractor_names.usable_name` alike -- not two copies that can drift apart.
+
+Refused there, from the owner's own runs: `UNKNOWN`, `None`, `touch.Shape` and `seron_v5` (file-name tokens),
+`Brillo Collection` / `Universal Collection` / `Nordic Series` (the collection and series lines), `Seron Granito
+Pvt Ltd`, `LIVE PHOTO`, `Tap Here`, bare `Frost` / `Matt` / `PGVT`, `9mm`, `600x1200mm`, the brand's web address, a
+phone number, `Page 12`, bare digits, and a sentence of marketing copy.
+
+Kept: `Laurent Gold`, `Volakas Grigio`, `Fabric Oak`, `Nordic Beige`, `Calacatta Bianco`, `Rock Olive`, `PIANO
+BLACK`, `St. Laurent`, `Shape touch Pro`, and a finish word inside a longer name (`Satin Beige`, `Frost Grey`).
+
+A refused reading does NOT lose the row: it is published with the Product Name column empty and the flag
+`product_name_not_printed`, which is the owner's standing rule.
+
+
 ## Standing rules (from the user)
 - Work only on branch `data/moodboard-data`. Push nothing anywhere else. Do not commit or push without explicit permission.
 - Never modify: app/image_extractor.py, catalog_pipeline.py, gemini_service.py, backend_sync.py, google_*.py, main_step6_complete.py.
