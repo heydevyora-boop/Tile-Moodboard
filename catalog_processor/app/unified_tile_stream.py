@@ -210,6 +210,7 @@ class TileStreamer:
                                     service_factory=self.kw.get("service_factory"),
                                     backend_sync_fn=self.kw.get("backend_sync_fn"),
                                     brand_by_uid=({pr.unified_id: brand_fn(self.pdf) for pr in products} if brand_fn else {}))
+            say(f"[unified-metadata] SHEET_PUBLISH_STARTED {os.path.basename(self.pdf)} p{page} ({product_id})")
             u = rep.get("unified_product_master") or {}
             wrote = int(u.get("inserted", 0)) + int(u.get("updated", 0)) + int(u.get("unchanged", 0))
             held = u.get("rejected") or []
@@ -225,6 +226,24 @@ class TileStreamer:
             out = {"page": page, "image_index": idx, "image_file": image["filename"], "product_id": product_id, "drive": True,
                    "product_name": named, "best_overlap": overlap, "page_names": page_names, "reasons": []}
             if wrote and not u.get("errors") and not u.get("error"):
+                say(f"[unified-metadata] SHEET_PUBLISHED {where} ({product_id})")
+                ver = u.get("verification")
+                if ver is not None:                  # a live write: the row is read back before this tile counts as done
+                    say(f"[unified-metadata] SHEET_READBACK_STARTED {where} ({product_id})")
+                    bad = next((f for f in ver.get("failed", []) if f.get("product_id") == product_id), None)
+                    if bad:
+                        why = bad.get("reason", "")
+                        if bad.get("fields"):
+                            why += f" ({', '.join(bad['fields'][:6])})"
+                        say(f"[unified-metadata] PUBLISH_VERIFICATION_FAILED {where} ({product_id}): {why}. "
+                            f"The image stays in Drive and this row is published again, under the SAME Product ID, "
+                            f"when the PDF ends.")
+                        self.outcomes.append(dict(out, status="failed", reasons=[f"read-back: {why}"]))
+                        return False                 # NOT marked done: the retry re-publishes this exact row
+                    ok = next((f for f in ver.get("verified", []) if f.get("product_id") == product_id), None)
+                    row_no = ok.get("row") if ok else None
+                    say(f"[unified-metadata] PUBLISH_VERIFIED {where} ({product_id}) read back from "
+                        f"{ver.get('tab')}" + (f" row {row_no}" if row_no else ""))
                 self.outcomes.append(dict(out, status="written"))
                 say(f"[unified-metadata] tile {where} -> UNIFIED_PRODUCT_MASTER written ({product_id})")
                 self.done.add((page, idx))

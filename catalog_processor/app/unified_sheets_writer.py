@@ -385,7 +385,54 @@ class UnifiedSheetsWriter:
                 to_append.append((uid, row))
         if to_append:
             self._append_batch(to_append, rep)
+        self._verify(valid, rep)
         return rep
+
+    def _verify(self, valid: Sequence[Any], rep: Dict[str, Any]) -> None:
+        """Read every row we just wrote back OUT of the tab and compare it with what we meant to write.
+
+        "SHEET_UPLOADED" only says the API call returned. The owner asked for proof that the values are in the tab,
+        under the right headers, before the next product is called finished. So: re-read the tab, find each Product
+        ID, and compare cell by cell. A row that is missing or different is reported as a verification failure and
+        the caller retries THAT row by its existing Product ID -- no second Drive upload, no second Product ID, no
+        duplicate row, because the retry goes through this same upsert.
+        """
+        if self.client is None or self.dry_run or not valid:
+            return
+        want = {uid: row for uid, row in valid}
+        v: Dict[str, Any] = {"checked": 0, "verified": [], "failed": [], "tab": UPM_TAB_NAME}
+        rep["verification"] = v
+        try:
+            rows = run_bounded(self.client.get_rows, retries=self.retries, delay=self.delay)
+        except StagingError as e:
+            v["failed"] = [{"product_id": u, "row": None, "reason": f"read-back failed: {e}"} for u in want]
+            v["checked"] = len(want)
+            return
+        where: Dict[str, Any] = {}
+        for n, r in enumerate(rows, start=2):
+            uid = str(r[IDX["Product ID"]]).strip() if len(r) > IDX["Product ID"] else ""
+            if uid in want and uid not in where:
+                where[uid] = (n, r)
+        for uid, row in want.items():
+            v["checked"] += 1
+            hit = where.get(uid)
+            if hit is None:
+                v["failed"].append({"product_id": uid, "row": None, "reason": "no row with this Product ID is in the tab"})
+                continue
+            n, saved = hit
+            # The row on the tab is the yardstick for the two cells the writer itself is allowed to keep: an older
+            # Drive link for the same image bytes, and the ORIGINAL extraction time. Everything else must match.
+            intended = preserve_drive_link(saved, list(row))
+            differs = [c for i, c in enumerate(UPM_COLUMNS)
+                       if comparable(saved)[i] != comparable(intended)[i]]
+            if differs:
+                v["failed"].append({"product_id": uid, "row": n, "fields": differs,
+                                    "reason": "the saved row differs from the values we published"})
+            else:
+                v["verified"].append({"product_id": uid, "row": n,
+                                      "drive_link": str(saved[IDX["Drive Link"]]) if len(saved) > IDX["Drive Link"] else "",
+                                      "brand": str(saved[IDX["Brand"]]) if len(saved) > IDX["Brand"] else "",
+                                      "product_name": str(saved[IDX["Product Name"]]) if len(saved) > IDX["Product Name"] else ""})
 
     def _append_batch(self, items: List[Any], rep: Dict[str, Any]) -> None:
         """Append new rows; a retry first re-reads the tab so rows an uncertain earlier attempt wrote are not duplicated."""

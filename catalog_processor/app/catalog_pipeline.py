@@ -593,6 +593,31 @@ def is_catalogue_title_name(product_name, catalogue_text):
     return words <= (title_words | _TITLE_FILLER_WORDS)
 
 
+def is_brand_as_product_name(product_name, brand):
+    """
+    True when the "product name" is really just the brand.
+
+    Gemini answers the brand when a page prints no product name
+    ('Product: Grafite Ceramics', 'Product: Grafite'). Taken as a
+    product name it builds the identity key NAME|grafite ceramics|
+    grafite ceramics, which EVERY other nameless page of that brand
+    then matches: the run reports DUPLICATE_PRODUCT matched_by=
+    BRAND_NAME and the tile is dropped with no image and no row.
+
+    A brand is a supporting attribute, never a product identity, so a
+    name that is the brand (or only words of it) is no name at all.
+    A real product name that merely starts with the brand, such as
+    'Seron Vitro', keeps its own word and still identifies.
+    """
+    words = _identity_words(product_name)
+    brand_words = _identity_words(brand)
+
+    if not words or not brand_words:
+        return False
+
+    return words <= brand_words
+
+
 def build_identity_keys(
     brand,
     product_name,
@@ -611,13 +636,18 @@ def build_identity_keys(
     The matching function below is deliberately conservative when
     dimensions conflict, so similar product names are not blindly merged.
 
-    A size ('600X1200') is never a product code, and a name that only
-    repeats the catalogue's own title words is never a product name.
+    A size ('600X1200') is never a product code, a name that only
+    repeats the catalogue's own title words is never a product name,
+    and neither is the brand itself: two different tiles of one brand
+    are two products.
     """
     if is_size_only_code(product_code):
         product_code = None
 
     if is_catalogue_title_name(product_name, catalogue_text):
+        product_name = None
+
+    if is_brand_as_product_name(product_name, brand):
         product_name = None
 
     brand_value = normalize_product_text(brand)

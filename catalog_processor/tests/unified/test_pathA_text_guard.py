@@ -95,9 +95,10 @@ class OnlyTheOutputBoundariesChanged(unittest.TestCase):
         new = {n.name: ast.dump(n) for n in ast.parse((CP / "app" / "catalog_pipeline.py").read_text(encoding="utf-8")).body
                if isinstance(n, ast.FunctionDef)}
         # added: one numpy-safe JSON fallback (a numpy int64 page index made every finished product fail after its Drive upload) and
-        # three small helpers of the product-identity check (a size is not a product code; a series title is not a product name)
+        # four small helpers of the product-identity check (a size is not a product code; a series title is not a product name;
+        # the brand is not a product name -- it made every nameless page of one brand a DUPLICATE_PRODUCT matched_by=BRAND_NAME)
         self.assertEqual(set(new) - set(old), {"_json_default", "_identity_words", "is_size_only_code", "is_catalogue_title_name",
-                                               "printed_product_at"})
+                                               "is_brand_as_product_name", "printed_product_at"})
         self.assertEqual(set(old) - set(new), set())
         self.assertEqual(sorted(k for k in old if old[k] != new[k]),
                          sorted(["_append_sheet_record", "_append_source_reference", "_save_page_duplicate_reference",
@@ -133,7 +134,8 @@ class OnlyTheOutputBoundariesChanged(unittest.TestCase):
         old_src, new_src = self.base_and_now()
         added = {"process_primary_product": {"_print_candidate_status": 1, "hierarchy.get": 2, "printed_product_at": 1},
                  "_save_page_duplicate_reference": {"hierarchy.get": 1},
-                 "build_identity_keys": {"is_size_only_code": 1, "is_catalogue_title_name": 1},
+                 "build_identity_keys": {"is_size_only_code": 1, "is_catalogue_title_name": 1,
+                                         "is_brand_as_product_name": 1},
                  "find_existing_product": {}}
         for name, expect in added.items():
             a, b = self._calls(old_src, name), self._calls(new_src, name)
