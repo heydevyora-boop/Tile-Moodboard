@@ -74,6 +74,14 @@ class TileStreamer:
             except Exception:  # noqa: BLE001 -- unknown page count: do not block
                 pass
 
+    def _page_reader_allowed(self) -> bool:
+        """Gemini reads a WHOLE page only for a catalogue with no profile of its own, and only one with no text layer.
+
+        A profiled catalogue reads its own regions and never needs this; a page that carries text is read from the
+        text. UNIFIED_GENERIC_READER=false switches the generic reader off altogether.
+        """
+        return bool((self.profile or {}).get("generic")) and self.hook.generic_reader_allowed(self.env)
+
     def _names_for_page(self, page: int) -> List[Dict[str, Any]]:
         if page in self.pages:
             return self.pages[page]
@@ -91,7 +99,7 @@ class TileStreamer:
                 from app.product_name_backfill import run_catalog as runner       # lazy: heavy imports only when used
             stem = os.path.splitext(os.path.basename(self.pdf))[0].strip()
             res = runner(self.pdf, self.profile, os.path.join(self.run_dir, stem, f"names_p{page:03d}"),
-                         pages=[page], use_gemini=False, allow_full=allow_full)
+                         pages=[page], use_gemini=self._page_reader_allowed(), allow_full=allow_full)
             recs = [r.to_dict() for r in res["records"]]
         except Exception as exc:  # noqa: BLE001 -- reported; the tile is still published without invented names
             say(f"[unified-metadata]   page {page}: names not read ({type(exc).__name__}: {exc})")
@@ -241,7 +249,7 @@ class TileStreamer:
                 stem = os.path.splitext(os.path.basename(self.pdf))[0].strip()
                 allow_full = str(self.env.get(self.hook.ENV_ALLOW_FULL, "")).strip().lower() in self.hook._TRUE
                 res = runner(self.pdf, self.profile, os.path.join(self.run_dir, stem, "names_all"), pages=None,
-                             use_gemini=False, allow_full=allow_full)
+                             use_gemini=self._page_reader_allowed(), allow_full=allow_full)
                 records = [r.to_dict() for r in res["records"]]
             except Exception as exc:  # noqa: BLE001
                 say(f"[unified-metadata]   reconciliation could not read the printed names ({type(exc).__name__}: {exc})")

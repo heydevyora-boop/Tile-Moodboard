@@ -228,9 +228,23 @@ class StagingModes(unittest.TestCase):
         open(os.path.join(d, "images", "a.png"), "wb").write(b"zz")
         with open(os.path.join(d, "images.csv"), "w", newline="") as f:
             csv.writer(f).writerows([["page", "image_index", "filename", "width", "height"], [2, 1, "a.png", 10, 10]])
-        rep = H.run_unified_staging([other], e.out, 0, env=CASE)
+        rep = H.run_unified_staging([other], e.out, 0, env=dict(CASE, UNIFIED_GENERIC_READER="false"))
         self.assertEqual(rep["records"], 1)
         self.assertEqual(rep["per_pdf"]["Other_Brand_2031.pdf"]["status"], "no_profile_metadata_not_extracted")
+
+    def test_an_unknown_catalogue_is_read_by_the_generic_reader_by_default(self):
+        """No profile is no longer a reason to read nothing: the generic reader reads the page itself."""
+        e = Env(self); e.legacy(e.drive)
+        other = os.path.join(e.drive, "Other_Brand_2031.pdf"); open(other, "wb").write(b"x")
+        d = os.path.join(e.out, "Other_Brand_2031"); os.makedirs(os.path.join(d, "images"))
+        open(os.path.join(d, "images", "a.png"), "wb").write(b"zz")
+        with open(os.path.join(d, "images.csv"), "w", newline="") as f:
+            csv.writer(f).writerows([["page", "image_index", "filename", "width", "height"], [2, 1, "a.png", 10, 10]])
+        rep = H.run_unified_staging([other], e.out, 0, env=CASE)
+        self.assertEqual(rep["records"], 1)                                    # the picture still gets its row
+        status = rep["per_pdf"]["Other_Brand_2031.pdf"]["status"]
+        self.assertNotEqual(status, "no_profile_metadata_not_extracted")       # it was read, not skipped
+        self.assertTrue(H.select_profile(other, env=CASE).get("generic"))
 
 
 if __name__ == "__main__":

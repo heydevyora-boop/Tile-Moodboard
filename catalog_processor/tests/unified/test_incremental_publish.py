@@ -34,9 +34,17 @@ class SelectProfile(unittest.TestCase):
             prof = H.select_profile(name)
             self.assertIsNotNone(prof, name)
             self.assertIn(want.split("_")[0], str(prof.get("catalog_id", "")).lower() + want.split("_")[0], name)
-        # a catalogue that has NO profile stays unsupported (never guessed)
-        self.assertIsNone(H.select_profile("UNIVERSAL COLLECTION 2.0.pdf"))
-        self.assertIsNone(H.select_profile("Other Brand 2031.pdf"))
+        # A catalogue that has NO profile is never guessed into someone else's: it falls back to the generic
+        # reader, which reads its printed name and size without assuming any layout.
+        from app.unified_profile_match import match_profile
+        for unknown in ("UNIVERSAL COLLECTION 2.0.pdf", "Other Brand 2031.pdf"):
+            self.assertIsNone(match_profile(unknown)["profile"], unknown)       # no family claims it
+            prof = H.select_profile(unknown)
+            self.assertTrue(prof.get("generic"), unknown)
+            self.assertEqual(prof["resolver"], "generic_page")
+            self.assertIsNone(prof.get("brand"))                                # nothing invented about it
+        # ... and the generic reader can be switched off, which leaves the catalogue unsupported as before
+        self.assertIsNone(H.select_profile("Other Brand 2031.pdf", env={"UNIFIED_GENERIC_READER": "false"}))
 
 
 class TwoCatalogueDrive(NoNet):

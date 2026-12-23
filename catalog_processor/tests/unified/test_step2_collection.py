@@ -170,7 +170,7 @@ class ProfilesStep2(unittest.TestCase):
 
     def test_resolvers_are_all_wrapped(self):
         self.assertEqual(set(RESOLVERS), {"single_tile", "universal_sizes", "morson_grid", "european_ocr", "layout_title",
-                                          "caption_panels", "corner_label"})
+                                          "caption_panels", "corner_label", "generic_page"})
 
 
 @unittest.skipUnless(UPLOADS, "reference PDFs not available")

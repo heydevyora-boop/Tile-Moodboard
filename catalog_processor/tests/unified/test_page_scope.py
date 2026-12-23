@@ -39,7 +39,7 @@ class Synthetic(unittest.TestCase):
         self.profile = json.load(open(PROFILE))
         self.profile["max_pages_without_approval"] = self.CAP
         H_select = H.select_profile
-        H.select_profile = lambda name, profile_dir=None: self.profile
+        H.select_profile = lambda name, profile_dir=None, env=None: self.profile
         self.addCleanup(setattr, H, "select_profile", H_select)
 
     def pdf(self, pages):

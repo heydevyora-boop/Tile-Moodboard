@@ -806,6 +806,11 @@ def _caption_panels(ctx, doc, page, model, pc):
     return resolve_caption_panels(ctx, doc, page, model, pc)
 
 
+def _generic_page(ctx, doc, page, model, pc):
+    from app.product_name_generic_page import resolve_generic_page
+    return resolve_generic_page(ctx, doc, page, model, pc)
+
+
 def _corner_label(ctx, doc, page, model, pc):
     from app.product_name_corner_label import resolve_corner_label
     return resolve_corner_label(ctx, doc, page, model, pc)
@@ -819,4 +824,5 @@ RESOLVERS = {
     "morson_grid": _with_collection(resolve_morson),
     "european_ocr": _with_collection(resolve_european),
     "corner_label": _with_collection(_corner_label),
+    "generic_page": _with_collection(_generic_page),
 }

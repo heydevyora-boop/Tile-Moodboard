@@ -26,7 +26,7 @@ import os
 import re
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from app.unified_drive_handoff import DriveResultCollector
 from app.unified_join import ExtractedImage, join
@@ -56,11 +56,48 @@ def dry_run_enabled(env: Optional[Dict[str, str]] = None) -> bool:
     return str((os.environ if env is None else env).get(ENV_DRY_RUN, "")).strip().lower() not in _FALSE
 
 
-def select_profile(pdf_name: str, profile_dir: str = PROFILE_DIR) -> Optional[Dict[str, Any]]:
+#: env switch: read catalogues that have no profile of their own with the generic reader (default on)
+ENV_GENERIC_READER = "UNIFIED_GENERIC_READER"
+
+
+def generic_reader_allowed(env: Optional[Mapping[str, str]] = None) -> bool:
+    return str((os.environ if env is None else env).get(ENV_GENERIC_READER, "")).strip().lower() not in _FALSE
+
+
+def generic_profile(pdf_name: str) -> Dict[str, Any]:
+    """The layout-free profile used for a catalogue nobody wrote a profile for.
+
+    The owner's rule is that the product name and the tile size must be found in EVERY catalogue they run, not only
+    in the families with a profile. app/product_name_generic_page.py reads them the way the owner's own marked
+    catalogues are printed -- a label in the panel's corner or a caption by the swatch, the size along the bottom
+    edge -- from the PDF's text layer, or from the page image when there is none. Nothing it reads is ever marked
+    verified: every record carries needs_review and the flag read_without_profile.
+    """
+    stem = os.path.splitext(os.path.basename(str(pdf_name)))[0].strip()
+    return {
+        "catalog_id": stem.lower() or "catalogue",
+        "description": "no profile describes this catalogue; read by the generic reader",
+        "resolver": "generic_page",
+        "generic": True,
+        "catalogue_name": stem,
+        "catalogue_name_source": "PDF file name",
+        "tile": {"min_px": 250, "min_pt": 40, "max_area_frac": 0.60},
+        "page_types": [{"type": "product", "when": {"tile_images_min": 1}}],
+        "ocr": {"dpi": 300, "accept_confidence": 0.95, "review_confidence": 0.6},
+    }
+
+
+def select_profile(pdf_name: str, profile_dir: str = PROFILE_DIR,
+                   env: Optional[Mapping[str, str]] = None) -> Optional[Dict[str, Any]]:
     """The profile for this PDF. Given a real file path it checks the file name AND the PDF's own text (a name that merely looks
-    right is not enough); given only a name it can only check the name. Details: app/unified_profile_match.py."""
+    right is not enough); given only a name it can only check the name. Details: app/unified_profile_match.py.
+
+    A catalogue no profile describes falls back to generic_profile(), so its printed names and sizes are still read."""
     from app.unified_profile_match import match_profile
-    return match_profile(pdf_name, profile_dir)["profile"]
+    found = match_profile(pdf_name, profile_dir)["profile"]
+    if found is None and generic_reader_allowed(env):
+        return generic_profile(pdf_name)
+    return found
 
 
 def _sha256(path: str) -> str:
@@ -152,7 +189,8 @@ def log_page_scope(pdf_name: str, scope: Dict[str, Any]) -> None:
 
 def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, name_runner: Optional[Callable] = None,
                       run_dir: str, allow_full: bool = False, use_gemini: bool = False,
-                      image_provider: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
+                      image_provider: Optional[Callable[[str], Any]] = None,
+                      env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     """Unified records for ONE pdf from the legacy run's fresh output. No image extraction happens here.
 
     ``image_provider(pdf_path) -> (images, images_dir)`` lets another pipeline (the command-line catalogue pipeline) supply
@@ -163,7 +201,7 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
         images, images_dir = read_fresh_images(catalog_dir, started_ts), os.path.join(catalog_dir, "images")
     from app.unified_bbox_recovery import recover_missing_bboxes   # pure local pixel proof for bbox-less images
     bbox_report = recover_missing_bboxes(pdf_path, images, images_dir)
-    profile = select_profile(str(pdf_path))
+    profile = select_profile(str(pdf_path), env=env)
     name_dicts: List[Dict[str, Any]] = []
     # a catalogue WITH a profile but no approved/uploaded image has nothing to attach text to: say that, not "no profile"
     status = "no_profile_metadata_not_extracted" if not profile else "profile_found_no_approved_images"
@@ -173,8 +211,9 @@ def build_pdf_records(pdf_path: str, catalog_dir: str, started_ts: float, *, nam
         if runner is None:
             from app.product_name_backfill import run_catalog as runner   # lazy: heavy imports only when enabled
         try:
+            read_pages = use_gemini or bool(profile.get("generic"))   # no profile: the page image is the only source
             res = runner(pdf_path, profile, os.path.join(run_dir, "names"),
-                         pages=None, use_gemini=use_gemini, allow_full=allow_full)   # all pages: same inputs as the validated run
+                         pages=None, use_gemini=read_pages, allow_full=allow_full)   # all pages: same inputs as the validated run
             name_dicts = [r.to_dict() for r in res["records"]]
             pages_report = res.get("pages")
             status = "metadata_extracted"
@@ -249,7 +288,7 @@ def run_unified_staging(pdfs: Sequence[Any], output_root: str, started_ts: float
         try:
             r = build_pdf_records(pdf, os.path.join(output_root, stem), started_ts, name_runner=name_runner,
                                   run_dir=os.path.join(run_dir, stem), allow_full=allow_full,
-                                  image_provider=image_provider)
+                                  image_provider=image_provider, env=env)
         except Exception as exc:  # noqa: BLE001
             per_pdf[os.path.basename(pdf)] = {"status": f"skipped:{type(exc).__name__}:{exc}", "records": 0}
             continue

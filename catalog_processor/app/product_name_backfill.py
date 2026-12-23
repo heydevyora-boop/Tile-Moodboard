@@ -41,6 +41,7 @@ HANDLED_TYPES = {
     "layout_title": {"product"},
     "caption_panels": {"panels"},
     "corner_label": {"product"},
+    "generic_page": {"product"},
 }
 
 

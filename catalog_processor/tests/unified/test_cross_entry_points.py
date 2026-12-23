@@ -135,7 +135,10 @@ class Route:
 
     def names(self, calls):
         def runner(pdf, profile, out_dir, pages=None, use_gemini=False, allow_full=False):
-            calls.append(os.path.basename(pdf))
+            generic = bool((profile or {}).get("generic"))
+            calls.append((os.path.basename(pdf), generic))
+            if generic:
+                return {"records": []}      # no profile describes this catalogue and its page prints nothing readable
             n = self.n
             return {"records": [name_rec(f"c:p003:t{i}", 3, [i * 100, 0, i * 100 + 90, 90], "ORACLE") for i in range(1, n + 1)]}
         return runner
@@ -393,7 +396,11 @@ class EveryCatalogueCommand(NoNet):
                     for blank in ("Collection", "Thickness", "Finish", "Colour / Variant", "Series", "Product Code / SKU"):
                         self.assertEqual(str(row[blank]).strip(), "", f"{r.name}: {blank} must stay empty, nothing is invented")
                 self.assertNotIn("ORACLE", json.dumps(c.svc.tabs.get("UNIFIED_PRODUCT_MASTER", [])))
-                self.assertFalse(c.names_calls, f"{r.name}: UME must not guess a profile for an unknown catalogue")
+                # The engine DOES read an unknown catalogue now -- with the generic reader, which assumes no layout.
+                # What it must never do is adopt another family's profile and read this catalogue as if it were that one.
+                self.assertTrue(c.names_calls, f"{r.name}: an unknown catalogue must still be read")
+                self.assertTrue(all(generic for _pdf, generic in c.names_calls),
+                                f"{r.name}: UME must not adopt another catalogue's profile for an unknown one")
 
     def test_one_activation_mechanism_for_every_command(self):
         """The flag and dry-run readers are consulted in exactly one place (the shared flow); every route reaches it."""

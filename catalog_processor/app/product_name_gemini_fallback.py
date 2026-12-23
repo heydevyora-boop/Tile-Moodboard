@@ -149,3 +149,98 @@ def read_label(
         legible=legible,
         confidence=0.6 if legible else 0.0,
     )
+
+
+# --- reading a WHOLE page of a catalogue nobody wrote a profile for -----------------------------------------------
+
+#: What the owner marked for us on their own catalogues, turned into instructions for the model. These are the places
+#: the two compulsory fields are printed in every reference catalogue we have been shown (see
+#: tests/names/REFERENCE_CATALOGUES.md): a corner of the product panel, a caption under or over the tile swatch, and
+#: the size along the bottom edge. It tells the model WHERE TO LOOK. It never tells it what to answer.
+PAGE_PROMPT = """You are reading ONE page of a ceramic tile catalogue, as an image.
+
+Report only what is PRINTED on this page. Never invent, translate, complete or correct anything.
+
+Return strict JSON:
+{"product_name": <string or null>, "size": <string or null>, "finish": <string or null>, "where": <string or null>}
+
+product_name: the name of the tile shown on this page, printed as a short label. In these catalogues it is printed
+  in one of these places:
+    * a corner of the panel that holds the tile picture, often on two lines ("Nordic" / "Beige" = "Nordic Beige",
+      "Calacatta" / "Bianco", "Rock" / "Olive");
+    * a caption directly under or directly over the tile swatch;
+    * a heading over a row of swatches.
+  It is NOT: the brand or its logo ("Grafite ceramics", "Seron", "Morson"), the collection or series line
+  ("Nordic Series", "Universal Collection"), the tile size, the finish, a page number, a web address, a phone
+  number, or a badge such as "LIVE PHOTO" / "Tap Here" / "Scan Here".
+  If several different tiles with different names are shown, return null.
+
+size: the tile size printed on the page, copied digit for digit as printed, e.g. "1200x1800mm", "600 X 1200",
+  "120x180cm". It is usually printed along the bottom edge of the panel, or under the swatch. Not the thickness
+  ("9mm", "15 MM"), which has no second number.
+
+finish: a finish or surface word printed next to the size, e.g. "Frost", "Matt", "Glossy", "PGVT". Null if none.
+
+where: a few words saying where on the page you read the name, e.g. "top right corner of the right panel".
+
+Any field you cannot read on this page must be null. A page with no tile and no label returns all nulls."""
+
+
+def read_page_fields(
+    images,
+    stats: Optional[GeminiStats] = None,
+    enabled: bool = True,
+    client_factory: Optional[Callable[[], object]] = None,
+) -> Dict[str, object]:
+    """Read the printed product name and tile size off a WHOLE catalogue page, for a catalogue with no profile.
+
+    Several renderings of the same page are read (as ``read_label_many`` does for a crop). A field counts as
+    ``agreed`` only when every rendering returned the same text, which is evidence about what is printed rather
+    than the model repeating itself. Nothing here is ever auto-verified: the caller keeps ``needs_review``.
+    """
+    out: Dict[str, object] = {"available": False, "product_name": None, "size": None, "finish": None,
+                              "where": None, "agreed": False, "reads": 0, "error": None}
+    stats = stats if stats is not None else GeminiStats()
+    answers = []
+    for img in images or []:
+        stats.requested += 1
+        stats.by_kind["page"] = stats.by_kind.get("page", 0) + 1
+        if not enabled or (client_factory is None and not gemini_configured()):
+            stats.unavailable += 1
+            out["error"] = "gemini_not_configured_or_disabled"
+            return out
+        try:
+            from google.genai import types  # type: ignore
+            client = (client_factory or _default_client_factory)()
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+            stats.called += 1
+            resp = client.models.generate_content(
+                model=os.getenv("GEMINI_MODEL", DEFAULT_MODEL),
+                contents=[types.Part.from_bytes(data=buf.getvalue(), mime_type="image/png"), PAGE_PROMPT],
+                config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
+            )
+            answers.append(json.loads(getattr(resp, "text", "") or "{}"))
+            stats.answered += 1
+        except Exception as exc:  # noqa: BLE001 -- reported; the page is simply left unread
+            stats.errors += 1
+            out.update(available=True, error=f"{type(exc).__name__}")
+            return out
+    if not answers:
+        out["error"] = "no_page_image"
+        return out
+    out["available"] = True
+    out["reads"] = len(answers)
+
+    def field(key: str):
+        vals = [re.sub(r"\s+", " ", str(a.get(key) or "")).strip() or None for a in answers]
+        if not vals or vals[0] is None:
+            return None, False
+        return vals[0], len(vals) >= 2 and all(_same(vals[0], v) for v in vals[1:])
+
+    name, name_agreed = field("product_name")
+    size, _ = field("size")
+    finish, _ = field("finish")
+    where, _ = field("where")
+    out.update(product_name=name, size=size, finish=finish, where=where, agreed=bool(name and name_agreed))
+    return out

@@ -58,6 +58,36 @@ catalogue files carry no such marks:
 | Premium Surfaces | 1 of 4 (`Platinum Brow`) | 4 of 4 |
 
 
+## What the references taught the reader, for EVERY other catalogue
+
+The owner's rule: "कोई भी XYZ कैटलॉग" -- whatever catalogue they run, the product name and the tile size must be
+found. A profile per brand cannot keep that promise, so what the marked catalogues showed us is written into a
+reader that needs no profile at all: `app/product_name_generic_page.py`, resolver `generic_page`, used for any
+catalogue `unified_profile_match` cannot place (`app/unified_usb_hook.generic_profile`).
+
+What it carries over from the references:
+
+* a product name is a SHORT label (up to about five words), printed either in a corner of the panel that holds the
+  tile or as a caption directly under or over the swatch, often on two lines (`Nordic` over `Beige`);
+* a tile size is `WxH` with a unit, printed along the bottom edge; centimetres are the same tile in millimetres;
+* the brand, the series line (`Nordic Series`, `Brillo Collection`), the finish, the thickness, a page number, a
+  web address, a phone number and the `LIVE PHOTO` / `Tap Here` badges are NEVER the product name;
+* the line that carries the size is the spec strip, so the finish printed beside it is not a name either;
+* one page usually shows one tile in several cuts, so a page with exactly one label shares it with its swatches.
+
+How it reads: the PDF's own text layer when there is one; otherwise the page image, through the Gemini page reader
+(`PAGE_PROMPT` in `app/product_name_gemini_fallback.py`), which is told the list above and told to answer null for
+anything it cannot read. Two renderings of the page are read, as label crops are.
+
+Nothing it produces is ever `verified`: no profile confirms the catalogue's layout, so every record carries
+`needs_review` and the flag `read_without_profile`, and a shared name also carries `name_shared_from_page`.
+`UNIFIED_GENERIC_READER=false` switches it off and restores the old "unsupported catalogue" behaviour.
+
+Measured with no profile at all on the owner's Nordic Series file: `Nordic Beige`, `Nordic Bianco`, `Nordic Brown`
+read from the text layer, size `1200x1800mm` on every row. The two scanned files need the page reader, which this
+environment has no key for.
+
+
 ## Standing rules (from the user)
 - Work only on branch `data/moodboard-data`. Push nothing anywhere else. Do not commit or push without explicit permission.
 - Never modify: app/image_extractor.py, catalog_pipeline.py, gemini_service.py, backend_sync.py, google_*.py, main_step6_complete.py.
