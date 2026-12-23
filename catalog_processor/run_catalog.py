@@ -5,4 +5,7 @@ import runpy
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-runpy.run_module("app.run_catalog", run_name="__main__", alter_sys=True)
+from app.network_hint import friendly_network_errors    # a blocked Google connection is said in words, not a traceback
+
+with friendly_network_errors():
+    runpy.run_module("app.run_catalog", run_name="__main__", alter_sys=True)

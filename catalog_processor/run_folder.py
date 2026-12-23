@@ -386,6 +386,12 @@ def show_rows(wanted, say=print) -> list:
 
 
 def main(argv=None) -> None:
+    from app.network_hint import friendly_network_errors
+    with friendly_network_errors():     # a blocked Google connection is said in words, not a 60-line traceback
+        _main(argv)
+
+
+def _main(argv=None) -> None:
     from app.console_utf8 import ensure_utf8_console
     ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
     args = sys.argv if argv is None else argv
