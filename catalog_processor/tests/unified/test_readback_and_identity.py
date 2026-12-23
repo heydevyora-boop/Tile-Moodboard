@@ -172,5 +172,79 @@ class ReadBack(unittest.TestCase):
         self.assertNotIn("verification", rep)
 
 
+
+
+class ClearedRowsGap(unittest.TestCase):
+    """The owner's sheet: rows cleared by hand left a blank gap, and every new product landed INSIDE it.
+
+    Their run reported rows 34, 35 and 38 while the tab showed data to row 772, so the sheet looked empty to
+    them at the end where they were looking. The rows were written -- in the middle of the tab.
+    """
+
+    def tab(self, blank_from=2, blank_to=760, last=772):
+        """A tab shaped like theirs: header, a block of blank rows, then real rows at the end."""
+        from app.unified_product_master import UPM_COLUMNS
+        grid = [list(UPM_COLUMNS)]
+        for n in range(2, last + 1):
+            if blank_from <= n <= blank_to:
+                grid.append([])
+            else:
+                row = [""] * len(UPM_COLUMNS)
+                row[IDX["Product ID"]] = f"PROD-OLD-{n}"
+                row[IDX["Product Name"]] = "Photoframe Dijon"
+                grid.append(row)
+        return grid
+
+    def publish(self, svc):
+        import app.unified_sheets_writer as W
+        from tests.unified.fakes_google import prod
+        from app.unified_product_master import UPM_TAB_NAME
+        w = W.UnifiedSheetsWriter(W.SheetsApiClient(svc, "TEST"), dry_run=False, spreadsheet_id="TEST",
+                                  production_ids=["PROD"], delay=0)
+        p = prod(uid="c:p006:i02", product_name="Calacatta Bianco", brand="Grafite Ceramics", original_page=6)
+        rep = w.upsert([p], product_ids={"c:p006:i02": "PROD-NEW"})
+        return rep, svc.tabs[UPM_TAB_NAME]
+
+    def test_a_new_row_goes_after_the_last_row_the_tab_holds_not_into_the_gap(self):
+        from tests.unified.fakes_google import FakeGoogleService
+        from app.unified_product_master import UPM_TAB_NAME
+        svc = FakeGoogleService({UPM_TAB_NAME: self.tab()})
+        rep, grid = self.publish(svc)
+        at = rep["verification"]["verified"][0]["row"]
+        self.assertEqual(at, 773, "the row must follow row 772, not land in the cleared block")
+        self.assertEqual(grid[at - 1][IDX["Product ID"]], "PROD-NEW")
+        self.assertEqual(grid[at - 1][IDX["Brand"]], "Grafite Ceramics")
+        self.assertEqual(grid[at - 1][IDX["Product Name"]], "Calacatta Bianco")
+
+    def test_the_rows_that_were_already_there_are_not_touched(self):
+        from tests.unified.fakes_google import FakeGoogleService
+        from app.unified_product_master import UPM_TAB_NAME
+        before = self.tab()
+        svc = FakeGoogleService({UPM_TAB_NAME: before})
+        kept = [list(r) for r in svc.tabs[UPM_TAB_NAME]]
+        _rep, grid = self.publish(svc)
+        self.assertEqual(grid[:len(kept)], kept)                 # nothing above the new row moved or changed
+
+    def test_an_empty_tab_still_takes_the_first_row_right_under_the_header(self):
+        from tests.unified.fakes_google import FakeGoogleService
+        from app.unified_product_master import UPM_TAB_NAME, UPM_COLUMNS
+        svc = FakeGoogleService({UPM_TAB_NAME: [list(UPM_COLUMNS)]})
+        rep, _grid = self.publish(svc)
+        self.assertEqual(rep["verification"]["verified"][0]["row"], 2)
+
+
+class BrandIsNeverTheProductName(unittest.TestCase):
+    """Page 8 answered 'Product: Grafite' for brand 'Grafite Ceramics': part of the brand is still the brand."""
+
+    def test_a_fragment_of_the_brand_is_refused_as_a_product_name(self):
+        import app.unified_extractor_names as EN
+        for fragment in ("Grafite Ceramics", "Grafite", "ceramics", "GRAFITE"):
+            self.assertIsNone(EN.usable_name(fragment, brand="Grafite Ceramics"), fragment)
+
+    def test_a_real_name_that_begins_with_the_brand_is_kept(self):
+        import app.unified_extractor_names as EN
+        self.assertEqual(EN.usable_name("Grafite Oro", brand="Grafite Ceramics"), "Grafite Oro")
+        self.assertEqual(EN.usable_name("Calacatta Bianco", brand="Grafite Ceramics"), "Calacatta Bianco")
+
 if __name__ == "__main__":
     unittest.main()

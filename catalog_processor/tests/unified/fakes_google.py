@@ -176,12 +176,31 @@ class _Values:
         self.svc.calls.append(("values.append", tab, a1, len(body["values"])))
         exc, landed = self._maybe_fail("append")
 
+        def place(rows):
+            """Where Sheets actually puts an appended row: after the TABLE THAT CONTAINS THE ANCHOR CELL.
+
+            A table ends at the first blank row below the anchor, so an A1 anchor on a tab whose middle rows were
+            cleared by hand stops at that gap and the rows land in the middle of the tab -- which is what put the
+            owner's products on row 34 while their sheet showed data to row 772. Modelled here so a test can see it.
+            """
+            grid = self.svc.tabs[tab]
+            m = re.match(r"^A(\d+)", a1 or "A1")
+            start = int(m.group(1)) if m else 1
+            end = start
+            while end < len(grid) and any(str(c).strip() for c in grid[end]):
+                end += 1                                        # walk down while the NEXT row still holds data
+            for i, r in enumerate(rows):
+                at = end + i
+                while len(grid) <= at:
+                    grid.append([])
+                grid[at] = list(r)
+
         def run():
             if exc is not None:
                 if landed:
-                    self.svc.tabs[tab].extend([list(r) for r in body["values"]])
+                    place([list(r) for r in body["values"]])
                 raise exc
-            self.svc.tabs[tab].extend([list(r) for r in body["values"]])
+            place([list(r) for r in body["values"]])
             return {}
         return _Exec(run)
 

@@ -69,6 +69,8 @@ def usable_name(name: Any, *, catalogue_text: Any = None, brand: Any = None) -> 
         return None
     if brand and _key(text) == _key(brand):                      # the brand alone names no product
         return None
+    if brand and _words(text) and _words(text) <= _words(brand):
+        return None                                              # 'Grafite' out of 'Grafite Ceramics': still the brand
     if plausible_label(text, brand=brand) is None:               # the same rules every other reader applies
         return None
     words = _words(text)

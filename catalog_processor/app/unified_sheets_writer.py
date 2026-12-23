@@ -157,13 +157,21 @@ class SheetsApiClient:
         got = self._values().get(spreadsheetId=self.spreadsheet_id, range=self._rng(f"A2:{LAST_COL}")).execute()
         return [list(r) for r in got.get("values", [])]
 
-    def append_rows(self, rows: Sequence[Sequence[Any]]) -> None:
-        # same anchor/options as app.google_services.append_unique_row (A1 + INSERT_ROWS), one call for the batch
-        self._values().append(spreadsheetId=self.spreadsheet_id, range=self._rng("A1"), valueInputOption="RAW",
+    def append_rows(self, rows: Sequence[Sequence[Any]], anchor: Optional[int] = None) -> None:
+        """Append after the LAST row the tab holds. ``anchor`` is that row's number.
+
+        values.append writes after the table that CONTAINS the anchor cell. Anchored at A1, that table is the one
+        starting at the header, and it ends at the first blank row -- so on a tab where rows were cleared by hand,
+        leaving a gap, every new row landed in that gap in the middle of the tab while the owner was looking at
+        the end of the sheet. Anchored at the last row that holds data, the table is the one that really ends
+        there, and the new rows go after it. The options are otherwise unchanged.
+        """
+        cell = f"A{anchor}" if anchor and anchor > 1 else "A1"
+        self._values().append(spreadsheetId=self.spreadsheet_id, range=self._rng(cell), valueInputOption="RAW",
                               insertDataOption="INSERT_ROWS", body={"values": [list(r) for r in rows]}).execute()
 
-    def append_row(self, row: Sequence[Any]) -> None:
-        self.append_rows([row])
+    def append_row(self, row: Sequence[Any], anchor: Optional[int] = None) -> None:
+        self.append_rows([row], anchor)
 
     def update_row(self, row_number: int, row: Sequence[Any]) -> None:
         if row_number < 2:
@@ -252,6 +260,20 @@ def ensure_unified_tab(service: Any, spreadsheet_id: str, *, tab: Optional[str] 
 
 
 _DRIVE_COLS = ("Drive Link", "Drive Link Status", "Drive File ID")
+
+
+def _call(fn, payload, anchor):
+    """Call an append that takes an anchor; a client that does not take one (a test double) is called as before.
+
+    The signature is read, never guessed by catching TypeError: a TypeError raised INSIDE the client would
+    otherwise make us send the same rows a second time.
+    """
+    import inspect
+    try:
+        takes = len(inspect.signature(fn).parameters) >= 2
+    except (TypeError, ValueError):     # a builtin or a C callable: no signature to read
+        takes = False
+    return fn(payload, anchor) if takes else fn(payload)
 
 
 def preserve_drive_link(existing: Sequence[Any], new: Sequence[Any]) -> List[Any]:
@@ -384,7 +406,8 @@ class UnifiedSheetsWriter:
             else:
                 to_append.append((uid, row))
         if to_append:
-            self._append_batch(to_append, rep)
+            # the physical number of the last row the tab holds (header = row 1): new rows go after THAT row
+            self._append_batch(to_append, rep, anchor=1 + len(existing))
         self._verify(valid, rep)
         return rep
 
@@ -434,7 +457,7 @@ class UnifiedSheetsWriter:
                                       "brand": str(saved[IDX["Brand"]]) if len(saved) > IDX["Brand"] else "",
                                       "product_name": str(saved[IDX["Product Name"]]) if len(saved) > IDX["Product Name"] else ""})
 
-    def _append_batch(self, items: List[Any], rep: Dict[str, Any]) -> None:
+    def _append_batch(self, items: List[Any], rep: Dict[str, Any], anchor: Optional[int] = None) -> None:
         """Append new rows; a retry first re-reads the tab so rows an uncertain earlier attempt wrote are not duplicated."""
         state = {"n": 0, "wrote": set()}
 
@@ -447,11 +470,12 @@ class UnifiedSheetsWriter:
                 todo = [(u, r) for u, r in items if u not in present]
             if not todo:
                 return "already_written"
+            batch = [r for _, r in todo]
             if hasattr(self.client, "append_rows"):
-                self.client.append_rows([r for _, r in todo])
+                _call(self.client.append_rows, batch, anchor)
             else:
-                for _, r in todo:
-                    self.client.append_row(r)
+                for r in batch:
+                    _call(self.client.append_row, r, anchor)
             return "written"
         try:
             run_bounded(op, retries=self.retries, delay=self.delay)

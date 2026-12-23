@@ -12,6 +12,8 @@
                                                   rectangles (no pictures) and ONE zip of them all (output/profile_layout/seron_layouts.zip)
     python run_folder.py --sample "D:\\Seron"   -> for every PDF without a verified profile: a small trimmed copy (first pages + the most
                                                   product-like pages + last page) in output/profile_samples/, to build its profile from
+    python run_folder.py --row PROD-XXXX       -> READ-ONLY: print the row the sheet really holds for that Product ID, with its
+                                                 physical row number and its saved Brand / Product Name / Drive link
     python run_folder.py --reset-sheet        -> ONLY when that tab still holds an OLDER layout: saves a local CSV backup, clears
                                                   that one tab and writes the 34-column header (asks YES first; --yes skips)
     python run_folder.py --live "D:\\Seron"      -> real run: Drive upload + rows into UNIFIED_PRODUCT_MASTER (existing
@@ -333,6 +335,56 @@ def reset_sheet(assume_yes: bool = False, ask=input) -> None:
     print(f"UNIFIED_PRODUCT_MASTER reset: {res}")
 
 
+def show_rows(wanted, say=print) -> list:
+    """--row PROD-... [PROD-... ...]: print the rows the EXISTING sheet really holds for those Product IDs.
+
+    READ-ONLY: it reads the tab and prints what is saved, with the physical row number. Nothing is written. Use it
+    to answer "is my product actually in the sheet, and where?" without trusting any status message.
+    """
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    except ImportError:
+        pass
+    from app.unified_sheets_writer import SheetsApiClient, SpreadsheetConfigError, resolve_spreadsheet_id
+    from app.unified_product_master import IDX, UPM_COLUMNS, resolve_worksheet_name
+    try:
+        sid = resolve_spreadsheet_id(os.environ, None)
+    except SpreadsheetConfigError as exc:
+        raise SystemExit(str(exc))
+    tab = resolve_worksheet_name(os.environ)
+    from app.google_services import get_sheets_service
+    client = SheetsApiClient(get_sheets_service(), sid, tab)
+    header = client.get_header() or []
+    rows = client.get_rows()
+    say(f"   spreadsheet {sid[:4]}...{sid[-4:]} / tab {tab}")
+    say(f"   header: {len(header)} column(s)" + ("" if list(header) == list(UPM_COLUMNS) else "  [NOT the 35-column layout]"))
+    last = 1 + len(rows)
+    filled = sum(1 for r in rows if any(str(c).strip() for c in r))
+    say(f"   the tab holds {filled} row(s) with data; the last row it reaches is {last}")
+    if filled < len(rows):
+        say(f"   NOTE: {len(rows) - filled} row(s) in between are blank (cells cleared by hand). New rows are written "
+            f"AFTER row {last}, not into that gap.")
+    out = []
+    for uid in wanted:
+        hit = next(((n, r) for n, r in enumerate(rows, start=2)
+                    if len(r) > IDX["Product ID"] and str(r[IDX["Product ID"]]).strip() == uid), None)
+        if hit is None:
+            say(f"\n   {uid}: NOT in this tab")
+            out.append({"product_id": uid, "row": None})
+            continue
+        n, r = hit
+        r = list(r) + [""] * (len(UPM_COLUMNS) - len(r))
+        say(f"\n   {uid}: row {n}")
+        for col in ("Brand", "Product Name", "Catalogue", "Collection", "Series", "Size", "Thickness", "Finish",
+                    "Colour / Variant", "Product Code / SKU", "Drive Link", "PDF Name", "Method",
+                    "Verification Status", "Flags", "Extracted At"):
+            if col in IDX:
+                say(f"      {col:20} {str(r[IDX[col]])[:88]!r}")
+        out.append({"product_id": uid, "row": n, "values": dict(zip(UPM_COLUMNS, r))})
+    return out
+
+
 def main(argv=None) -> None:
     from app.console_utf8 import ensure_utf8_console
     ensure_utf8_console()           # same as `python -X utf8`: piped/redirected output never dies on a non-ASCII character
@@ -344,6 +396,12 @@ def main(argv=None) -> None:
     if "--sample" in args:
         rest = [a for a in args if a != "--sample"]
         make_samples(resolve_folder(rest), os.path.join(os.path.dirname(os.path.abspath(__file__)), "output", "profile_samples"))
+        return
+    if "--row" in args:
+        ids = [a for a in args[args.index("--row") + 1:] if not a.startswith("--")]
+        if not ids:
+            raise SystemExit('give at least one Product ID, e.g.  python run_folder.py --row PROD-B7B00EB50160')
+        show_rows(ids)
         return
     if "--check" in args:
         rest = [a for a in args if a != "--check"]
