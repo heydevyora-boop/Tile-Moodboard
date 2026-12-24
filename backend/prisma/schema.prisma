@@ -1036,3 +1036,24 @@ enum SampleStatus {
   ACTIVE
   REMOVED
 }
+
+/// An architect's floor plan, the spaces read out of it, and the tiles
+/// chosen for each -- shown in 3D to whoever holds the token.
+model FloorPlan {
+  id          String   @id @default(cuid())
+  /// The only credential on the public link; unguessable.
+  token       String   @unique
+  title       String
+  clientName  String?
+  /// The uploaded drawings: [{ name, mimeType, data (base64) }]
+  files       Json
+  /// { floors: [{ name, rooms: [...] }] } -- see services/floorPlan.service.ts
+  layout      Json
+  published   Boolean  @default(false)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdAt])
+  @@map("floor_plans")
+}

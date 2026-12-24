@@ -4189,6 +4189,22 @@ const ai = {
   // FINAL PUBLIC API
   // ============================================================
 
+  // ============================================================
+  // FLOOR PLAN 3D
+  // ============================================================
+
+  const floorPlans = {
+    list: () => apiFetch('/floor-plans').then((r) => r.data),
+    get: (id) => apiFetch(`/floor-plans/${id}`).then((r) => r.data),
+    create: (body) => apiFetch('/floor-plans', { method: 'POST', body }).then((r) => r.data),
+    update: (id, body) => apiFetch(`/floor-plans/${id}`, { method: 'PATCH', body }).then((r) => r.data),
+    remove: (id) => apiFetch(`/floor-plans/${id}`, { method: 'DELETE' }),
+    searchTiles: (search) => apiFetch(`/floor-plans/tiles${qs({ search })}`).then((r) => r.data),
+    // What the architect's link reads: no sign-in.
+    getPublic: (token) => apiFetch(`/floor-plans/public/${encodeURIComponent(token)}`, { skipAuth: true }).then((r) => r.data),
+    tileImageUrl: (token, tileId) => `${API_BASE}/floor-plans/public/${encodeURIComponent(token)}/tiles/${encodeURIComponent(tileId)}`,
+  };
+
   window.CasaApi = {
     ApiError,
 
@@ -4213,6 +4229,8 @@ const ai = {
     referenceImages,
 
     moodBoards,
+
+    floorPlans,
 
     shared,
 

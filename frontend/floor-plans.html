@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floor Plan 3D · De’vyora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#1A1512; --paper:#F7F3EC; --card:#fff; --line:#E7DFD1; --sand:#F4EEE3; --gold:#8A6A3B; --gold-light:#E3C58E; --muted:#8B8177; --text2:#5B5147; --err:#A8552A; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font-family:'DM Sans',sans-serif; -webkit-font-smoothing:antialiased; }
+  a { color:var(--gold); text-decoration:none; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  .serif { font-family:'Playfair Display',serif; }
+  button { font-family:inherit; }
+  img { max-width:100%; }
+  ::-webkit-scrollbar { width:10px; height:10px; }
+  ::-webkit-scrollbar-thumb { background:#DED3C0; border-radius:8px; border:3px solid var(--paper); }
+  @keyframes fadeIn { from{opacity:0} to{opacity:1} }
+  @keyframes rise { from{opacity:0; transform:translateY(14px)} to{opacity:1; transform:none} }
+  @keyframes shimmer { from{background-position:180% 0} to{background-position:-180% 0} }
+
+  .layout { display:flex; height:100vh; overflow:hidden; }
+  .sidebar { flex:0 0 auto; width:266px; height:100%; display:flex; flex-direction:column; background:#FCFAF6; border-right:1px solid var(--line); overflow-y:auto; }
+  .brand { padding:26px 22px 20px; border-bottom:1px solid #EFE7DA; }
+  .brand .name { font-size:19px; letter-spacing:.14em; line-height:1.1; }
+  .brand-row { display:flex; align-items:center; gap:10px; }
+  .brand-mark { flex:0 0 auto; width:30px; height:30px; border-radius:7px; display:block; }
+  /* The name div carries BOTH .brand and .name, so .brand's own
+     22px padding was landing on it a second time and pushing the
+     wordmark 22px clear of the mark, and .brand's border-bottom was
+     drawing a second rule under it. Inside the row it is a wordmark,
+     not a block: it shrink-wraps, carries neither, and the only space
+     between the two is the gap above. */
+  .brand-row .name { padding:0; border-bottom:none; flex:0 0 auto; }
+  .brand .tag { font-size:9px; letter-spacing:.22em; color:var(--muted); margin-top:6px; }
+  .nav { padding:20px 14px 8px; }
+  .nav-label { font-size:9.5px; letter-spacing:.2em; color:#A0968A; padding:0 8px 10px; }
+  .nav-items { display:flex; flex-direction:column; gap:3px; }
+  .nav-item { display:flex; align-items:center; gap:12px; width:100%; min-height:48px; padding:0 12px; border:none; border-radius:12px; cursor:pointer; font-size:14px; text-align:left; background:transparent; color:#4A4038; }
+  .nav-item.active { background:var(--ink); color:#FBF6EC; font-weight:500; }
+  .nav-item:not(.active):hover { background:#F1EADD; }
+  .nav-item .lbl { flex:1; }
+  .nav-item .badge { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.08em; padding:3px 7px; border-radius:100px; background:#F1EADD; color:var(--muted); }
+  .nav-item.active .badge { background:rgba(227,197,142,.2); color:var(--gold-light); }
+  .profile-wrap { margin-top:auto; padding:18px 16px; }
+  .profile { display:flex; align-items:center; gap:11px; padding:12px; background:var(--sand); border:1px solid var(--line); border-radius:14px; }
+  .avatar-circle { width:36px; height:36px; flex:0 0 auto; border-radius:50%; background:linear-gradient(150deg,#C09A5E,var(--gold)); display:grid; place-items:center; font-size:13px; color:#FFF8EC; }
+  .profile .name { font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .profile .role { font-size:9px; letter-spacing:.14em; color:var(--muted); }
+  .logout-btn { margin-top:10px; width:100%; padding:8px; background:transparent; border:1px solid var(--line); border-radius:10px; cursor:pointer; font-size:10px; letter-spacing:.1em; color:var(--muted); }
+  .logout-btn:hover { color:var(--ink); border-color:#C7B393; }
+
+  .main { flex:1; min-width:0; overflow-y:auto; padding:clamp(22px,3vw,44px); }
+  .stage { animation:fadeIn .35s ease both; max-width:1100px; }
+
+  .eyebrow { display:flex; align-items:center; gap:9px; font-size:10px; letter-spacing:.2em; color:var(--gold); }
+  .dot { width:6px; height:6px; border-radius:50%; background:var(--gold); flex:0 0 auto; }
+  h1.page-h1 { font-weight:600; font-size:clamp(28px,3.8vw,44px); line-height:1.08; margin:12px 0 0; }
+  .page-sub { max-width:660px; margin:12px 0 0; font-size:clamp(14px,1.1vw,16px); line-height:1.55; color:var(--text2); }
+
+  .search-box { display:flex; align-items:center; gap:9px; padding:0 14px; height:46px; max-width:420px; background:#fff; border:1px solid var(--line); border-radius:12px; margin-top:20px; }
+  .search-box input { flex:1; min-width:0; border:none; outline:none; background:transparent; font-size:12px; letter-spacing:.02em; color:var(--ink); }
+
+  .chip-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+  .chip { padding:9px 14px; border-radius:100px; cursor:pointer; font-size:10px; letter-spacing:.1em; background:var(--card); color:#4A4038; border:1px solid var(--line); }
+  .chip.selected { background:var(--ink); color:#FBF6EC; border-color:var(--ink); }
+
+  .skeleton-grid { display:flex; flex-direction:column; gap:10px; margin-top:20px; }
+  .skeleton { height:74px; border-radius:16px; background:linear-gradient(90deg,#F1EADD 20%,#F8F3E9 50%,#F1EADD 80%); background-size:200% 100%; animation:shimmer 1.4s linear infinite; }
+
+  .empty-state { padding:clamp(28px,4vw,48px) clamp(20px,3vw,32px); background:#fff; border:1px dashed #D8C9AE; border-radius:20px; text-align:center; margin-top:20px; }
+  .empty-icon { width:58px; height:58px; margin:0 auto; border-radius:16px; background:var(--sand); display:grid; place-items:center; }
+  .empty-title { font-weight:600; font-size:clamp(20px,2.2vw,26px); margin:18px 0 0; }
+  .empty-desc { max-width:380px; margin:10px auto 0; font-size:14px; line-height:1.55; color:var(--text2); }
+  .btn-primary { min-height:52px; padding:0 22px; margin-top:20px; background:var(--ink); color:#FBF6EC; border:none; border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
+  .btn-primary:hover { background:#33291F; }
+
+  .sessions-list { display:flex; flex-direction:column; gap:8px; margin-top:20px; }
+  .session-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; width:100%; text-align:left; padding:14px 16px; background:var(--sand); border:1px solid transparent; border-radius:16px; cursor:pointer; animation:rise .4s ease both; }
+  .session-row:hover { background:#EFE7DA; border-color:#E1D5BF; }
+  .session-icon { width:44px; height:44px; flex:0 0 auto; border-radius:12px; background:#E3D8C4; display:grid; place-items:center; }
+  .session-main { flex:1; min-width:180px; display:flex; flex-direction:column; gap:4px; }
+  .session-main .client { font-size:16.5px; }
+  .session-main .meta { font-size:10px; letter-spacing:.1em; color:var(--muted); }
+  .session-spec { font-size:10px; color:#4A4038; min-width:140px; }
+  .status-pill { font-size:9px; letter-spacing:.1em; white-space:nowrap; padding:7px 10px; border-radius:100px; }
+  .status-pill.approved { background:#F7DFBB; color:#6E5228; }
+  .status-pill.neutral { background:#EDE8DF; color:#5B5147; }
+  .status-pill.rejected { background:#F6E6DC; color:var(--err); }
+
+  .load-more-row { display:flex; justify-content:center; margin-top:22px; }
+  .btn-secondary { min-height:48px; padding:0 22px; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
+  .btn-secondary:hover:not(:disabled) { background:#F1EADD; }
+  .btn-secondary:disabled { opacity:.5; cursor:not-allowed; }
+
+  /* ---- detail ---- */
+  .detail-back { display:flex; align-items:center; gap:10px; min-height:44px; padding:0 4px; background:transparent; border:none; cursor:pointer; font-size:10px; letter-spacing:.18em; color:var(--muted); }
+  .detail-back:hover { color:var(--ink); }
+  .detail-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-top:6px; }
+  .detail-head h1 { font-weight:600; font-size:clamp(26px,3.4vw,40px); line-height:1.14; margin:0; }
+  .detail-head .sub { font-size:10px; letter-spacing:.14em; color:var(--muted); margin-top:8px; }
+  .detail-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:clamp(14px,1.8vw,22px); margin-top:clamp(18px,2.2vw,26px); }
+  .thumb-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; border-radius:16px; overflow:hidden; }
+  .thumb { width:100%; height:100px; background:var(--sand); overflow:hidden; }
+  .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+  .facts-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(132px,100%),1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  .fact-cell { background:var(--sand); padding:14px 16px; }
+  .fact-cell .k { font-size:8.5px; letter-spacing:.16em; color:var(--muted); }
+  .fact-cell .v { font-size:18px; margin-top:7px; line-height:1.2; }
+  .formula-lbl { font-size:9.5px; letter-spacing:.18em; color:var(--muted); margin-top:4px; }
+  .formula-list { display:flex; flex-direction:column; gap:1px; background:var(--line); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  .formula-row { display:flex; gap:12px; align-items:center; background:#fff; padding:13px 15px; }
+  .formula-row img { width:32px; height:32px; flex:0 0 auto; border-radius:9px; object-fit:cover; background:var(--sand); }
+  .formula-role { width:58px; flex:0 0 auto; font-size:9px; letter-spacing:.14em; color:var(--muted); text-transform:uppercase; }
+  .formula-val { flex:1; min-width:0; font-size:10.5px; color:#3A322A; }
+  .products-list { display:flex; flex-direction:column; gap:10px; }
+  .product-row { display:flex; gap:14px; align-items:center; padding:12px; background:#fff; border:1px solid var(--line); border-radius:14px; }
+  .product-row img { width:48px; height:48px; flex:0 0 auto; border-radius:12px; object-fit:cover; background:var(--sand); }
+  .product-row .pn { display:block; font-size:14px; font-weight:500; }
+  .product-row .ps { display:block; font-size:9.5px; letter-spacing:.08em; color:var(--muted); margin-top:6px; }
+  .stock-badge { font-size:8.5px; letter-spacing:.08em; }
+  .stock-yes { color:#6E5228; }
+  .stock-no { color:var(--err); }
+  .detail-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(186px,100%),1fr)); gap:10px; margin-top:auto; padding-top:8px; }
+  .btn-detail-primary { display:flex; align-items:center; justify-content:center; gap:10px; min-height:54px; padding:0 16px; background:var(--ink); color:#FBF6EC; border:none; border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
+  .btn-detail-primary:hover { background:#33291F; }
+  .btn-detail-secondary { display:flex; align-items:center; justify-content:center; gap:10px; min-height:54px; padding:0 16px; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
+  .btn-detail-secondary:hover { background:#F1EADD; }
+  .btn-detail-dashed { display:flex; align-items:center; justify-content:center; gap:10px; min-height:54px; padding:0 16px; background:transparent; color:#4A4038; border:1px dashed #D8C9AE; border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
+  .btn-detail-dashed:hover { background:#EFE7DA; }
+
+  .modal-overlay { position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(26,21,18,.55); }
+  .modal-box { width:min(480px,100%); background:var(--card); border:1px solid var(--line); border-radius:20px; padding:24px; }
+  .modal-box h3 { font-weight:600; font-size:20px; margin:0 0 6px; }
+  .modal-box p { margin:0 0 16px; font-size:13.5px; color:var(--text2); line-height:1.5; }
+  .link-row { display:flex; gap:8px; align-items:center; padding:0 14px; height:48px; background:var(--sand); border:1px solid var(--line); border-radius:12px; }
+  .link-row input { flex:1; min-width:0; border:none; outline:none; background:transparent; font-size:11.5px; color:var(--ink); }
+  .modal-actions { display:flex; gap:10px; margin-top:16px; }
+
+  @media (max-width: 860px) {
+    .sidebar { display:none; }
+    .main { padding:18px; }
+  }
+
+  .panel { background:#fff; border:1px solid var(--line); border-radius:18px; padding:20px; margin-top:20px; }
+  .field { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--text2); margin-bottom:12px; max-width:420px; }
+  input, select { font-family:inherit; font-size:13px; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:#fff; color:var(--ink); }
+  .row-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:16px; }
+  .row-actions .btn-primary { margin-top:0; min-height:48px; }
+  .err { color:var(--err); font-size:13px; margin-top:12px; }
+  .drawing { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
+  .drawing img, .drawing svg, .drawing embed { width:100%; max-height:420px; object-fit:contain; border:1px solid var(--line); border-radius:12px; background:#fff; }
+  .drawing embed { height:420px; }
+  .space { border:1px solid var(--line); border-radius:14px; padding:14px; margin-top:10px; background:#FCFAF6; }
+  .space .dims { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:11px; color:var(--muted); }
+  .space .dims input[type=number] { width:74px; }
+  .surfaces { display:flex; flex-wrap:wrap; gap:18px; margin-top:12px; font-size:10px; letter-spacing:.14em; color:var(--muted); }
+  .swatches { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  .swatches button { width:52px; height:52px; padding:0; border:2px solid var(--line); border-radius:9px; overflow:hidden; background:#eee; cursor:pointer; font-size:11px; }
+  .swatches button.on { border-color:var(--gold); box-shadow:0 0 0 2px var(--gold); }
+  .swatches img { width:100%; height:100%; object-fit:cover; display:block; }
+  .overlay { position:fixed; inset:0; background:rgba(26,21,18,.45); display:grid; place-items:center; z-index:50; padding:20px; }
+  .modal { background:#fff; border-radius:18px; padding:20px; width:min(640px,100%); max-height:80vh; overflow:auto; }
+  .modal .swatches button { width:96px; height:96px; }
+</style>
+
+<link rel="stylesheet" href="assets/sidebar.css">
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <a class="brand-row" href="home.html" aria-label="De’vyora home"><img class="brand-mark" src="img/devyora-mark.webp" alt="" width="30" height="30" decoding="async"><div class="brand name serif">DE’VYORA</div></a>
+      <div class="brand tag mono">STUDIO &amp; SHOWROOM</div>
+    </div>
+    <div class="nav">
+      <div class="nav-label mono">WORKSPACE</div>
+      <nav class="nav-items" id="navItems"></nav>
+    </div>
+    <div class="profile-wrap">
+      <div class="profile">
+        <div class="avatar-circle serif" id="profileInitials">··</div>
+        <div style="min-width:0; display:flex; flex-direction:column; gap:2px">
+          <span class="name" id="profileName">—</span>
+          <span class="role mono" id="profileRole">—</span>
+        </div>
+      </div>
+      <button class="logout-btn mono" id="logoutBtn">SIGN OUT</button>
+    </div>
+  </aside>
+
+  <main class="main" id="mainContent"></main>
+</div>
+
+<div id="modalHost"></div>
+
+<script src="assets/api-client.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const NAV_ITEMS = [
+    { id: 'moodboard', label: 'Mood Board', href: 'mood-board.html', ready: true },
+    { id: 'generations', label: 'Recent Generations', href: 'recent-generations.html', ready: true },
+    { id: 'projects', label: 'Projects', href: 'projects.html', ready: true },
+    { id: 'catalog', label: 'Catalog', href: 'catalog.html', ready: true },
+    { id: 'library', label: "De\u2019vyora Library", href: 'devyora-library.html', ready: true },
+    { id: 'samples', label: 'Sample Placement', href: 'sample-placement.html', ready: true },
+    { id: 'floorplans', label: 'Floor Plan 3D', href: 'floor-plans.html', ready: true },
+    { id: 'clients', label: 'Client Wishlists', href: 'client-wishlists.html', ready: true, owner: true },
+  ];
+
+  function navItemAllowed(item) {
+    if (!item.owner) return true;
+    const user = (window.CasaApi && CasaApi.getCachedUser) ? CasaApi.getCachedUser() : null;
+    const role = String((user && user.role) || '').toUpperCase();
+    return role === 'OWNER' || role === 'ADMIN';
+  }
+
+  function renderNav() {
+    const nav = document.getElementById('navItems');
+    nav.innerHTML = '';
+    NAV_ITEMS.filter(navItemAllowed).forEach((item) => {
+      const btn = document.createElement('button');
+      btn.className = 'nav-item' + (item.id === 'floorplans' ? ' active' : '');
+      btn.innerHTML = '<span class="lbl">' + item.label + '</span>';
+      btn.addEventListener('click', () => { location.href = item.href; });
+      nav.appendChild(btn);
+    });
+  }
+
+  const TYPES = ['living', 'dining', 'bedroom', 'kitchen', 'bathroom', 'powder', 'vanity', 'balcony', 'parking', 'staircase', 'passage', 'study', 'pooja', 'utility', 'other'];
+  const main = () => document.getElementById('mainContent');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const on = (selector, event, fn) => main().querySelectorAll(selector).forEach((el) => el.addEventListener(event, () => fn(el)));
+  const linkFor = (token) => new URL('floor-plan-view.html?token=' + encodeURIComponent(token), location.href).href;
+  let plan = null;
+  let dirty = false;
+
+  // ---- list and upload -------------------------------------------------
+
+  async function showList(message) {
+    plan = null;
+    main().innerHTML = '<div class="stage">' +
+      '<div class="eyebrow mono"><span class="dot"></span>ARCHITECT SERVICE</div>' +
+      '<h1 class="page-h1 serif">Floor Plan 3D</h1>' +
+      '<p class="page-sub">Upload an architect’s floor plan. The spaces are read from it, tiles are suggested from the catalog, and you get a 3D link to share.</p>' +
+      '<form class="panel" id="uploadForm">' +
+      '<label class="field">Project title<input id="title" required maxlength="120"></label>' +
+      '<label class="field">Architect or client (optional)<input id="clientName" maxlength="120"></label>' +
+      '<label class="field">Floor plan — image or PDF, up to 4 files<input id="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple required></label>' +
+      '<div class="row-actions"><button class="btn-primary mono" id="go" type="submit">READ PLAN &amp; BUILD 3D</button></div>' +
+      '<div class="err" id="formError">' + esc(message || '') + '</div></form>' +
+      '<div class="sessions-list" id="plans">Loading…</div></div>';
+    document.getElementById('uploadForm').addEventListener('submit', upload);
+
+    try {
+      const plans = await CasaApi.floorPlans.list();
+      const box = document.getElementById('plans');
+      if (!box) return;
+      box.innerHTML = plans.length ? plans.map((p) =>
+        '<button class="session-row" data-open="' + esc(p.id) + '"><span class="session-main"><span class="client serif">' + esc(p.title) + '</span>' +
+        '<span class="meta mono">' + esc([p.clientName, p.spaces + ' SPACES', new Date(p.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')) + '</span></span>' +
+        '<span class="status-pill mono ' + (p.published ? 'approved' : 'neutral') + '">' + (p.published ? 'SHARED' : 'DRAFT') + '</span></button>').join('')
+        : '<p class="page-sub">No floor plans yet.</p>';
+      on('[data-open]', 'click', (el) => open(el.dataset.open));
+    } catch (err) {
+      const box = document.getElementById('plans');
+      if (box) box.innerHTML = '<p class="err">' + esc(err.message) + '</p>';
+    }
+  }
+
+  /** Phone photographs are huge; the request limit is small. */
+  async function readFile(file) {
+    let blob = file;
+    if (file.type !== 'application/pdf') {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read ' + file.name));
+      reader.readAsDataURL(blob);
+    });
+    return { name: file.name, mimeType: blob.type || file.type, data: String(dataUrl).split(',')[1] };
+  }
+
+  async function upload(event) {
+    event.preventDefault();
+    const go = document.getElementById('go');
+    const error = document.getElementById('formError');
+    error.textContent = '';
+    go.disabled = true;
+    go.textContent = 'READING THE PLAN… THIS CAN TAKE A MINUTE';
+    try {
+      const chosen = Array.from(document.getElementById('files').files);
+      if (chosen.length > 4) throw new Error('Choose at most 4 files.');
+      const files = [];
+      for (const file of chosen) files.push(await readFile(file));
+      plan = await CasaApi.floorPlans.create({
+        title: document.getElementById('title').value,
+        clientName: document.getElementById('clientName').value,
+        files,
+      });
+      dirty = false;
+      showPlan();
+    } catch (err) {
+      error.textContent = err.message || 'Could not read this plan.';
+      go.disabled = false;
+      go.textContent = 'READ PLAN & BUILD 3D';
+    }
+  }
+
+  async function open(id) {
+    main().innerHTML = '<p class="page-sub">Loading…</p>';
+    try {
+      plan = await CasaApi.floorPlans.get(id);
+      dirty = false;
+      showPlan();
+    } catch (err) {
+      showList(err.message);
+    }
+  }
+
+  // ---- one plan --------------------------------------------------------
+
+  function miniPlan(floor) {
+    const maxX = Math.max(...floor.rooms.map((r) => r.x + r.w), 1);
+    const maxY = Math.max(...floor.rooms.map((r) => r.y + r.d), 1);
+    const font = Math.max(maxX, maxY) / 40;
+    return '<svg viewBox="-0.3 -0.3 ' + (maxX + 0.6) + ' ' + (maxY + 0.6) + '">' + floor.rooms.map((r) =>
+      '<rect x="' + r.x + '" y="' + r.y + '" width="' + r.w + '" height="' + r.d + '" fill="rgba(227,197,142,.25)" stroke="#8A6A3B" stroke-width="' + font / 6 + '"/>' +
+      '<text x="' + (r.x + r.w / 2) + '" y="' + (r.y + r.d / 2) + '" font-size="' + font + '" text-anchor="middle">' + esc(r.name) + '</text>').join('') + '</svg>';
+  }
+
+  function thumb(id) {
+    const tile = plan.tiles[id];
+    return '<img alt="' + esc(tile.name) + '" loading="lazy" src="' + CasaApi.floorPlans.tileImageUrl(plan.token, id) + '">';
+  }
+
+  function picker(room, f, r, surface) {
+    const ids = [...new Set([room[surface + 'TileId'], ...room[surface + 'Options']])].filter((id) => id && plan.tiles[id]);
+    const at = 'data-f="' + f + '" data-r="' + r + '" data-surface="' + surface + '"';
+    return '<div>' + surface.toUpperCase() + ' TILE<div class="swatches">' + ids.map((id) =>
+      '<button type="button" class="pick ' + (id === room[surface + 'TileId'] ? 'on' : '') + '" ' + at + ' data-id="' + esc(id) + '" title="' + esc(plan.tiles[id].name) + '">' + thumb(id) + '</button>').join('') +
+      '<button type="button" class="more" ' + at + '>More…</button></div></div>';
+  }
+
+  function showPlan(message) {
+    const scroll = main().scrollTop;
+    const drawings = plan.files.map((file) => {
+      const src = 'data:' + esc(file.mimeType) + ';base64,' + file.data;
+      return file.mimeType === 'application/pdf' ? '<embed type="application/pdf" src="' + src + '">' : '<img alt="Uploaded drawing" src="' + src + '">';
+    }).join('');
+
+    const floors = plan.layout.floors.map((floor, f) =>
+      '<div class="panel"><h2 class="serif" style="margin:0">' + esc(floor.name) + '</h2>' +
+      '<div class="drawing" style="margin-top:12px">' + miniPlan(floor) + '</div>' +
+      floor.rooms.map((room, r) => {
+        const at = 'data-f="' + f + '" data-r="' + r + '"';
+        const field = (key, label) => label + ' <input type="number" step="0.1" min="0" ' + at + ' data-key="' + key + '" value="' + room[key] + '">';
+        return '<div class="space"><div class="dims">' +
+          '<input ' + at + ' data-key="name" value="' + esc(room.name) + '">' +
+          '<select ' + at + ' data-key="type">' + TYPES.map((t) => '<option' + (t === room.type ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+          field('x', 'Left') + field('y', 'Top') + field('w', 'Width') + field('d', 'Depth') + ' metres' +
+          '<button type="button" class="chip remove" ' + at + '>Remove</button></div>' +
+          '<div class="surfaces">' + picker(room, f, r, 'floor') + (['balcony', 'parking'].includes(room.type) ? '' : picker(room, f, r, 'wall')) + '</div></div>';
+      }).join('') +
+      '<div class="row-actions"><button type="button" class="btn-secondary mono add" data-f="' + f + '">ADD SPACE</button></div></div>').join('');
+
+    const link = linkFor(plan.token);
+    main().innerHTML = '<div class="stage">' +
+      '<button class="chip" id="back">← All floor plans</button>' +
+      '<h1 class="page-h1 serif">' + esc(plan.title) + '</h1>' +
+      '<p class="page-sub">Check each space against the drawing and correct any size before sharing.</p>' +
+      '<div class="row-actions">' +
+      '<button class="btn-primary mono" id="save">SAVE CHANGES</button>' +
+      '<button class="btn-secondary mono" id="preview">PREVIEW 3D</button>' +
+      '<button class="btn-secondary mono" id="publish">' + (plan.published ? 'STOP SHARING' : 'CREATE SHARE LINK') + '</button>' +
+      '<button class="btn-secondary mono" id="delete">DELETE</button></div>' +
+      (plan.published ? '<div class="row-actions"><input readonly id="link" style="flex:1;min-width:220px" value="' + esc(link) + '"><button class="btn-secondary mono" id="copy">COPY LINK</button></div>' : '') +
+      '<div class="err" id="planError">' + esc(message || '') + '</div>' +
+      '<div class="panel"><div class="drawing">' + drawings + '</div></div>' + floors + '</div>';
+    main().scrollTop = scroll;
+
+    const roomOf = (el) => plan.layout.floors[el.dataset.f].rooms[el.dataset.r];
+    on('[data-key]', 'change', (el) => {
+      const key = el.dataset.key;
+      roomOf(el)[key] = ['x', 'y', 'w', 'd'].includes(key) ? Number(el.value) : el.value;
+      dirty = true;
+      showPlan();
+    });
+    on('.pick', 'click', (el) => { roomOf(el)[el.dataset.surface + 'TileId'] = el.dataset.id; dirty = true; showPlan(); });
+    on('.more', 'click', (el) => chooseTile(roomOf(el), el.dataset.surface));
+    on('.remove', 'click', (el) => { plan.layout.floors[el.dataset.f].rooms.splice(Number(el.dataset.r), 1); dirty = true; showPlan(); });
+    on('.add', 'click', (el) => {
+      plan.layout.floors[el.dataset.f].rooms.push({ id: 'new-' + Date.now(), name: 'New space', type: 'other', x: 0, y: 0, w: 3, d: 3, doors: [], windows: [], floorTileId: null, wallTileId: null, floorOptions: [], wallOptions: [] });
+      dirty = true;
+      showPlan();
+    });
+
+    document.getElementById('back').addEventListener('click', () => {
+      if (!dirty || confirm('Leave without saving your changes?')) showList();
+    });
+    document.getElementById('save').addEventListener('click', () => save({}));
+    document.getElementById('preview').addEventListener('click', async () => {
+      // Opened before the await, or the browser blocks it as a pop-up.
+      const tab = window.open('', '_blank');
+      const saved = !dirty || await save({});
+      if (tab && saved) tab.location.href = 'floor-plan-view.html?id=' + encodeURIComponent(plan.id);
+      else if (tab) tab.close();
+    });
+    document.getElementById('publish').addEventListener('click', () => save({ published: !plan.published }));
+    document.getElementById('delete').addEventListener('click', async () => {
+      if (!confirm('Delete this floor plan? Its share link will stop working.')) return;
+      try { await CasaApi.floorPlans.remove(plan.id); showList(); } catch (err) { showPlan(err.message); }
+    });
+    const copy = document.getElementById('copy');
+    if (copy) copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(link); copy.textContent = 'COPIED'; } catch (err) { document.getElementById('link').select(); }
+    });
+  }
+
+  async function save(extra) {
+    try {
+      plan = await CasaApi.floorPlans.update(plan.id, Object.assign({ layout: plan.layout }, extra));
+      dirty = false;
+      showPlan();
+      return true;
+    } catch (err) {
+      showPlan(err.message);
+      return false;
+    }
+  }
+
+  function chooseTile(room, surface) {
+    const host = document.getElementById('modalHost');
+    host.innerHTML = '<div class="overlay"><div class="modal"><input id="tileSearch" placeholder="Search name, code or brand" style="width:100%"><div class="swatches" id="tileResults"></div><div class="row-actions"><button class="btn-secondary mono" id="closeModal">CLOSE</button></div></div></div>';
+    const close = () => { host.innerHTML = ''; };
+    document.getElementById('closeModal').addEventListener('click', close);
+    let timer = null;
+    let latest = 0;
+    async function search(q) {
+      const mine = ++latest;
+      const results = document.getElementById('tileResults');
+      try {
+        const tiles = await CasaApi.floorPlans.searchTiles(q);
+        if (mine !== latest || !results) return;
+        results.innerHTML = tiles.length ? '' : '<p class="page-sub">No tiles found.</p>';
+        tiles.forEach((tile) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.title = [tile.name, tile.size, tile.brand].filter(Boolean).join(' · ');
+          b.innerHTML = '<img alt="' + esc(tile.name) + '" loading="lazy" src="' + esc(CasaApi.resolveBackendImageUrl(tile.imageUrl)) + '">';
+          b.addEventListener('click', () => {
+            plan.tiles[tile.id] = tile;
+            room[surface + 'TileId'] = tile.id;
+            const options = room[surface + 'Options'];
+            if (!options.includes(tile.id)) options.unshift(tile.id);
+            close();
+            // Saved at once: the picture is served only for tiles the plan holds.
+            save({});
+          });
+          results.appendChild(b);
+        });
+      } catch (err) {
+        if (results) results.innerHTML = '<p class="err">' + esc(err.message) + '</p>';
+      }
+    }
+    document.getElementById('tileSearch').addEventListener('input', (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => search(e.target.value), 300);
+    });
+    search('');
+  }
+
+  async function init() {
+    const user = await CasaApi.requireAuth();
+    document.getElementById('profileInitials').textContent = CasaApi.initials(user.name);
+    document.getElementById('profileName').textContent = user.name || user.email;
+    document.getElementById('profileRole').textContent = (user.role || '').toUpperCase();
+    renderNav();
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+      await CasaApi.auth.logout();
+      location.href = 'login.html';
+    });
+    showList();
+  }
+
+  init();
+})();
+</script>
+<script src="assets/sidebar.js" defer></script>
+</body>
+</html>

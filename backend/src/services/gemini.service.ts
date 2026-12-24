@@ -54,6 +54,9 @@ export interface GenerateContentOptions {
    * so no existing behaviour moves.
    */
   images?: GeminiImage[];
+  /** Per-call overrides for slow reads (a floor plan); default to config. */
+  timeoutMs?: number;
+  maxRetries?: number;
 }
 
 export interface GeminiUsage {
@@ -136,7 +139,7 @@ export class GeminiClient {
 
   private async callOnce(prompt: string, options: GenerateContentOptions, apiKey: string): Promise<GenerateContentResult> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), config.gemini.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? config.gemini.timeoutMs);
 
     let res: Response;
     try {
@@ -171,7 +174,7 @@ export class GeminiClient {
       clearTimeout(timer);
       const isAbort = err instanceof Error && err.name === 'AbortError';
       throw new GeminiError(
-        isAbort ? `Gemini request timed out after ${config.gemini.timeoutMs}ms` : `Gemini request failed: ${(err as Error).message}`,
+        isAbort ? `Gemini request timed out after ${options.timeoutMs ?? config.gemini.timeoutMs}ms` : `Gemini request failed: ${(err as Error).message}`,
         isAbort ? 504 : 502,
         true,
       );
@@ -214,7 +217,7 @@ export class GeminiClient {
     }
 
     return retryWithBackoff(() => this.callOnce(prompt, options, apiKey), {
-      maxRetries: config.gemini.maxRetries,
+      maxRetries: options.maxRetries ?? config.gemini.maxRetries,
       baseDelayMs: config.gemini.retryBaseDelayMs,
       isRetryable: (err) => err instanceof GeminiError && err.retryable,
       getRetryDelayOverrideMs: (err) => (err instanceof GeminiError ? err.retryAfterMs : undefined),
