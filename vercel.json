@@ -16,6 +16,12 @@
   },
   "rewrites": [
     {
+      "source": "/pyapi/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
       "source": "/(.*)",
       "destination": {
         "service": "backend"
