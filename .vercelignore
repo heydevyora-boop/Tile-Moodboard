@@ -49,4 +49,8 @@ catalog_processor/usb_agent.py
 backend/test-scripts/
 
 # Local build/run artifacts
-.vercel
+/.vercel
+
+# Vercel's Python builder creates its own venv under .vercel/ during the build;
+# exempt it so bundling can find .venv/lib. Local venvs stay ignored above.
+!**/.vercel/**/.venv/
