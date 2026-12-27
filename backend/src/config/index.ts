@@ -243,6 +243,9 @@ export const config = {
     scriptsDir:
       env.PYTHON_SCRIPTS_DIR,
 
+    catalogProcessorDir:
+      env.CATALOG_PROCESSOR_DIR,
+
     aiBaseUrl:
       env.PYTHON_AI_BASE_URL,
 

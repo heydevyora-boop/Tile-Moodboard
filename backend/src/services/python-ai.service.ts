@@ -235,10 +235,7 @@ function toAbsoluteImageUrl(
  */
 const VISUALIZATION_DIRECTORY =
   path.join(
-    path.resolve(
-      process.cwd(),
-      '../catalog_processor',
-    ),
+    config.python.catalogProcessorDir,
     'output',
     'tile_visualizations',
   );

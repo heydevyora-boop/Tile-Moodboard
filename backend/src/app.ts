@@ -233,10 +233,8 @@ export function createApp(): Application {
    * /generated-visualizations/<filename>
    */
 
-  const catalogProcessorRoot = path.resolve(
-    process.cwd(),
-    '../catalog_processor',
-  );
+  const catalogProcessorRoot =
+    config.python.catalogProcessorDir;
 
   const visualizationDirectory =
     path.join(

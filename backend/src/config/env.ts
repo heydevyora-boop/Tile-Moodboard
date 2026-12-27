@@ -495,6 +495,12 @@ const envSchema = z.object({
   PYTHON_SCRIPTS_DIR:
     absolutePath('python'),
 
+  // Resolved here, not inline where it is used: Vercel's file tracer bundles
+  // any literal path it can evaluate, and pulling in this directory breaks the
+  // build on the Python service's half-built .venv.
+  CATALOG_PROCESSOR_DIR:
+    absolutePath('../catalog_processor'),
+
   // ==========================================================
   // PYTHON AI SERVICE
   // ==========================================================
