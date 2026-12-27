@@ -5,10 +5,6 @@
       "root": "backend",
       "framework": "express"
     },
-    "python": {
-      "root": "backend/python",
-      "runtime": "python"
-    },
     "catalog_processor": {
       "root": "catalog_processor",
       "framework": "fastapi"
