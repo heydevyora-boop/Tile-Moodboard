@@ -245,6 +245,9 @@ export const config = {
 
     aiBaseUrl:
       env.PYTHON_AI_BASE_URL,
+
+    aiSharedSecret:
+      env.PYTHON_AI_SHARED_SECRET,
   },
 
   // ============================================================

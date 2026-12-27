@@ -8,6 +8,7 @@ import contextlib
 import csv
 import json
 import hashlib
+import hmac
 import mimetypes
 import tempfile
 from io import BytesIO
@@ -158,7 +159,7 @@ try:
 except ImportError:
     MediaIoBaseDownload = None
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from typing import Any, Dict, List, Optional
 import uvicorn
@@ -556,9 +557,34 @@ def resolve_scene_image(
 # INTERNAL NODE -> PYTHON VISUALIZATION ENDPOINT
 # ============================================================
 
+def require_ai_key(provided: Optional[str]) -> None:
+    """
+    Check the shared secret the Node backend sends as x-ai-key.
+
+    With no secret configured, local and Docker runs stay open (the service
+    is not publicly reachable there). On Vercel it is, so refuse instead.
+    """
+    expected = os.environ.get("PYTHON_AI_SHARED_SECRET", "").strip()
+
+    if not expected:
+        if os.environ.get("VERCEL"):
+            raise HTTPException(
+                status_code=503,
+                detail="PYTHON_AI_SHARED_SECRET is not configured.",
+            )
+        return
+
+    if not hmac.compare_digest(
+        (provided or "").encode("utf-8"),
+        expected.encode("utf-8"),
+    ):
+        raise HTTPException(status_code=401, detail="Unauthorized.")
+
+
 @app.post("/internal/visualizations")
 def internal_visualization(
     request: InternalVisualizationRequest,
+    x_ai_key: Optional[str] = Header(default=None),
 ):
     """
     Internal visualization entry point for the Node backend.
@@ -570,6 +596,8 @@ def internal_visualization(
     This endpoint should remain private in production.
     The Node/Express backend is the public application API.
     """
+
+    require_ai_key(x_ai_key)
 
     try:
 

@@ -572,6 +572,10 @@ export async function generateVisualization(
 
           Accept:
             'application/json',
+
+          ...(config.python.aiSharedSecret
+            ? { 'x-ai-key': config.python.aiSharedSecret }
+            : {}),
         },
 
         // 3 minutes: generous enough for Gemini's own generation time

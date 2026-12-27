@@ -506,6 +506,12 @@ const envSchema = z.object({
       'http://127.0.0.1:8000',
     ),
 
+  // Sent as x-ai-key to the Python service; must match its value.
+  PYTHON_AI_SHARED_SECRET: z
+    .string()
+    .trim()
+    .optional(),
+
   // ==========================================================
   // CATALOG
   // ==========================================================
