@@ -1,32 +1,43 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "services": {
-    "backend": {
-      "root": "backend",
-      "framework": "express"
-    },
-    "api": {
-      "root": "catalog_processor",
-      "framework": "fastapi",
-      "entrypoint": "api/index.py"
-    },
-    "erp": {
-      "root": "erp",
-      "framework": "vite"
-    }
-  },
-  "rewrites": [
+  "version": 2,
+  "buildCommand": "cd backend && npx prisma generate",
+  "builds": [
     {
-      "source": "/pyapi/(.*)",
-      "destination": {
-        "service": "api"
+      "src": "backend/api/index.ts",
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 60,
+        "includeFiles": ["shared/themes.json", "shared/rooms.json", "frontend/img/library/**"]
       }
     },
     {
-      "source": "/(.*)",
-      "destination": {
-        "service": "backend"
+      "src": "catalog_processor/api/index.py",
+      "use": "@vercel/python",
+      "config": {
+        "maxDuration": 60,
+        "includeFiles": ["catalog_processor/assets/**", "shared/themes.json"],
+        "excludeFiles": ["backend/**", "erp/**", "frontend/**", "output/**", "catalog_processor/single_catalog/**"]
       }
+    },
+    {
+      "src": "frontend/**",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "index.html",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "privacy-policy.html",
+      "use": "@vercel/static"
     }
+  ],
+  "routes": [
+    { "src": "/api/v1/(.*)", "dest": "backend/api/index.ts" },
+    { "src": "/pyapi/(.*)", "dest": "catalog_processor/api/index.py" },
+    { "src": "/static/(.*)", "dest": "backend/api/index.ts" },
+    { "src": "/generated-visualizations/(.*)", "dest": "backend/api/index.ts" },
+    { "src": "/privacy-policy", "dest": "/privacy-policy.html" },
+    { "handle": "filesystem" }
   ]
 }
