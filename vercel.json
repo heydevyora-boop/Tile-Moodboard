@@ -5,10 +5,6 @@
       "root": "backend",
       "framework": "express"
     },
-    "catalog_processor": {
-      "root": "catalog_processor",
-      "framework": "fastapi"
-    },
     "api": {
       "root": "catalog_processor/api",
       "framework": "fastapi"
