@@ -6,8 +6,9 @@
       "framework": "express"
     },
     "api": {
-      "root": "catalog_processor/api",
-      "framework": "fastapi"
+      "root": "catalog_processor",
+      "framework": "fastapi",
+      "entrypoint": "api/index.py"
     },
     "erp": {
       "root": "erp",
