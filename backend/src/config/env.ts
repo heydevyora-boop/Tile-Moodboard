@@ -383,7 +383,7 @@ const envSchema = z.object({
   GEMINI_MODEL: z
     .string()
     .default(
-      'gemini-2.5-flash',
+      'gemini-3.5-flash-lite',
     ),
 
   GEMINI_TIMEOUT_MS: z
