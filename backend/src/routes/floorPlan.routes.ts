@@ -35,6 +35,8 @@ const createSchema = z.object({
     name: z.string().max(200),
     mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
     data: z.string().min(1).regex(/^[A-Za-z0-9+/=]+$/),
+    width: z.number().positive().optional(),
+    height: z.number().positive().optional(),
   })).min(1).max(4),
 });
 
@@ -65,7 +67,12 @@ async function findPlan(id: string) {
 
 async function detail(row: Awaited<ReturnType<typeof findPlan>>) {
   const layout = layoutOf(row);
-  return { ...row, layout, tiles: await floorPlan.tilesFor(layout) };
+  const [tiles, renders, requests] = await Promise.all([
+    floorPlan.tilesFor(layout),
+    prisma.floorPlanRender.findMany({ where: { planId: row.id }, select: { id: true, roomId: true }, orderBy: { createdAt: 'desc' } }),
+    prisma.floorPlanRequest.findMany({ where: { planId: row.id }, orderBy: { createdAt: 'desc' } }),
+  ]);
+  return { ...row, layout, tiles, renders, requests };
 }
 
 // ---- public -------------------------------------------------------------
@@ -81,8 +88,41 @@ router.get('/public/:token', catchAsync(async (req: Request, res: Response) => {
       clientName: row.clientName,
       layout,
       tiles: await floorPlan.tilesFor(layout),
+      renders: await prisma.floorPlanRender.findMany({
+        where: { planId: row.id }, select: { id: true, roomId: true }, orderBy: { createdAt: 'desc' },
+      }),
     },
   });
+}));
+
+/** A change asked for by whoever holds the link. */
+router.post('/public/:token/requests', catchAsync(async (req: Request, res: Response) => {
+  const body = parse(z.object({
+    roomName: z.string().trim().max(80).optional(),
+    name: z.string().trim().max(80).optional(),
+    message: z.string().trim().min(3).max(1000),
+  }), req.body);
+  const row = await prisma.floorPlan.findUnique({
+    where: { token: String(req.params.token) },
+    select: { id: true, published: true, _count: { select: { requests: true } } },
+  });
+  if (!row || !row.published) throw AppError.notFound('This link is not available.');
+  if (row._count.requests >= 200) throw AppError.badRequest('Too many requests on this plan. Please call the studio.');
+  await prisma.floorPlanRequest.create({
+    data: { planId: row.id, roomName: body.roomName, name: body.name, message: body.message },
+  });
+  res.status(201).json({ success: true });
+}));
+
+router.get('/public/:token/renders/:id', catchAsync(async (req: Request, res: Response) => {
+  const render = await prisma.floorPlanRender.findFirst({
+    where: { id: String(req.params.id), plan: { token: String(req.params.token) } },
+  });
+  if (!render) throw AppError.notFound('Picture not found');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Content-Type', render.mimeType);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.status(200).end(Buffer.from(render.data, 'base64'));
 }));
 
 // Not gated on `published`, so the studio can preview before sharing; the
@@ -115,7 +155,8 @@ router.post('/', catchAsync(async (req: Request, res: Response) => {
   if (files.reduce((sum, f) => sum + f.data.length, 0) > MAX_BASE64_TOTAL) {
     throw AppError.badRequest('These files are too large together. Keep them under about 3 MB.');
   }
-  const layout = await floorPlan.suggestTiles(await floorPlan.analysePlan(files));
+  // Tiles are chosen later, after the studio has checked the markup.
+  const layout = await floorPlan.analysePlan(files, req.user!.id, body.title);
   const row = await prisma.floorPlan.create({
     data: {
       token: floorPlan.newToken(),
@@ -145,7 +186,48 @@ router.get('/', catchAsync(async (_req: Request, res: Response) => {
 }));
 
 router.get('/tiles', catchAsync(async (req: Request, res: Response) => {
-  res.json({ success: true, data: await floorPlan.searchTiles(String(req.query.search ?? '')) });
+  const q = (name: string) => (typeof req.query[name] === 'string' ? (req.query[name] as string).slice(0, 80) : undefined);
+  res.json({
+    success: true,
+    data: await floorPlan.searchTiles({ search: q('search'), brand: q('brand'), size: q('size'), category: q('category') }),
+  });
+}));
+
+router.get('/facets', catchAsync(async (_req: Request, res: Response) => {
+  res.json({ success: true, data: await floorPlan.tileFacets() });
+}));
+
+router.post('/:id/ai-tiles', catchAsync(async (req: Request, res: Response) => {
+  const existing = await findPlan(String(req.params.id));
+  const layout = await floorPlan.chooseTiles(layoutOf(existing), req.user!.id, existing.title);
+  const row = await prisma.floorPlan.update({ where: { id: existing.id }, data: { layout: json(layout) } });
+  res.json({ success: true, data: await detail(row) });
+}));
+
+router.post('/:id/renders', catchAsync(async (req: Request, res: Response) => {
+  const body = parse(z.object({
+    roomId: z.string().max(40),
+    snapshot: z.string().max(4_000_000).regex(/^[A-Za-z0-9+/=]+$/),
+  }), req.body);
+  const existing = await findPlan(String(req.params.id));
+  const room = layoutOf(existing).floors.flatMap((f) => f.rooms).find((r) => r.id === body.roomId);
+  if (!room) throw AppError.notFound('Space not found. Save the plan first.');
+  const picture = await floorPlan.photoRender(room, body.snapshot, req.user!.id, existing.title);
+  // One picture per space: a new one replaces the old.
+  await prisma.$transaction([
+    prisma.floorPlanRender.deleteMany({ where: { planId: existing.id, roomId: room.id } }),
+    prisma.floorPlanRender.create({ data: { planId: existing.id, roomId: room.id, mimeType: picture.mimeType, data: picture.data } }),
+  ]);
+  res.status(201).json({ success: true, data: await detail(existing) });
+}));
+
+router.patch('/:id/requests/:requestId', catchAsync(async (req: Request, res: Response) => {
+  const { done } = parse(z.object({ done: z.boolean() }), req.body);
+  await prisma.floorPlanRequest.updateMany({
+    where: { id: String(req.params.requestId), planId: String(req.params.id) },
+    data: { done },
+  });
+  res.json({ success: true, data: await detail(await findPlan(String(req.params.id))) });
 }));
 
 router.get('/:id', catchAsync(async (req: Request, res: Response) => {
@@ -159,8 +241,6 @@ router.patch('/:id', catchAsync(async (req: Request, res: Response) => {
   if (body.layout !== undefined) {
     layout = floorPlan.normaliseLayout(body.layout);
     if (layout.floors.length === 0) throw AppError.badRequest('A plan needs at least one space.');
-    // Spaces the studio added have no tiles yet.
-    layout = await floorPlan.suggestTiles(layout);
   }
   const row = await prisma.floorPlan.update({
     where: { id: existing.id },

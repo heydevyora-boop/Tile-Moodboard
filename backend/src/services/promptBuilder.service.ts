@@ -752,7 +752,7 @@ export async function generateCombinations(input: GenerateBriefInput, actorId: s
       : undefined,
   );
 
-  const raw = await geminiClient.generateJSON<unknown>(prompt.userPrompt, { systemInstruction: prompt.systemInstruction });
+  const raw = await geminiClient.generateJSON<unknown>(prompt.userPrompt, { systemInstruction: prompt.systemInstruction, feature: 'Mood board prompt' });
 
   const consideredIds = new Set(tiles.map((t) => t.id));
   const typeByTileId = new Map(tiles.map((t) => [t.id, t.type]));

@@ -8,11 +8,15 @@
  */
 import * as THREE from './vendor/three/three.module.min.js';
 import { OrbitControls } from './vendor/three/OrbitControls.js';
+import { RoomEnvironment } from './vendor/three/RoomEnvironment.js';
+import { RoundedBoxGeometry } from './vendor/three/RoundedBoxGeometry.js';
 
 const WALL_HEIGHT = 2.8;
 const CUT_HEIGHT = 1.1;
 const THICK = 0.08;
-const OUTDOOR = new Set(['balcony', 'parking']);
+const OUTDOOR = new Set(['balcony', 'parking', 'garden']);
+const NO_WALLS = new Set(['furniture', 'sitting', 'lobby']);
+const EYE = 1.55;
 const OPEN_PLAN = new Set(['vanity']);
 
 const flat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
@@ -29,7 +33,10 @@ function tileSize(tile) {
 }
 
 export function createViewer(host, { layout, tiles, textureUrl }) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // The drawing buffer is kept so a view can be saved for the photo render.
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.95;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -37,52 +44,95 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#ece5d9');
+  // A real sky: blue overhead, pale at the horizon.
+  const sky = document.createElement('canvas');
+  sky.width = 4;
+  sky.height = 256;
+  const sg = sky.getContext('2d');
+  const gradient = sg.createLinearGradient(0, 0, 0, 256);
+  for (const [at, colour] of [[0, '#3f86d4'], [0.38, '#8fc3ee'], [0.5, '#eef6fb'], [0.52, '#cdd8c2'], [1, '#a9b794']]) gradient.addColorStop(at, colour);
+  sg.fillStyle = gradient;
+  sg.fillRect(0, 0, 4, 256);
+  const skyTexture = new THREE.CanvasTexture(sky);
+  skyTexture.colorSpace = THREE.SRGBColorSpace;
+  skyTexture.mapping = THREE.EquirectangularReflectionMapping;
+  scene.background = skyTexture;
+  // Soft indoor reflections, which is what makes a polished tile read as one.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 64), new THREE.MeshStandardMaterial({ color: '#8fa870', roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.14;
+  ground.receiveShadow = true;
+  scene.add(ground);
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI / 2 - 0.05;
   controls.autoRotateSpeed = 1.2;
 
-  scene.add(new THREE.HemisphereLight('#ffffff', '#b8ab96', 1.9));
-  const sun = new THREE.DirectionalLight('#fff3dc', 1.4);
+  scene.add(new THREE.HemisphereLight('#dceeff', '#b8a98c', 0.7));
+  const sun = new THREE.DirectionalLight('#fff0d2', 2.2);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.bias = -0.0002;
+  sun.shadow.radius = 4;
   scene.add(sun, sun.target);
 
   const materials = new Map();
   const loader = new THREE.TextureLoader();
 
-  /** One material per tile; UVs are in metres, so repeat = 1 / tile size. */
-  function tileMaterial(id, fallback) {
+  const images = new Map();
+  const imageFor = (id) => {
+    if (!images.has(id)) images.set(id, new Promise((resolve, reject) => loader.load(textureUrl(id), (t) => resolve(t.image), undefined, reject)));
+    return images.get(id);
+  };
+
+  /** One material per tile and way of laying it; UVs are in metres. */
+  function tileMaterial(id, room, fallback) {
     if (!id || !tiles[id]) return fallback;
-    if (materials.has(id)) return materials.get(id);
-    const material = flat('#d9d0c1', { roughness: 0.45, side: THREE.DoubleSide });
-    materials.set(id, material);
-    loader.load(textureUrl(id), (loaded) => {
-      const img = loaded.image;
+    const spacer = room.spacer ?? 2;
+    const grout = room.grout || '#b9b0a2';
+    const pattern = room.pattern || 'straight';
+    const key = [id, spacer, grout, pattern].join('|');
+    if (materials.has(key)) return materials.get(key);
+    const glossy = /gloss|polish|shin/i.test(String(tiles[id].finish || ''));
+    const material = flat('#d9d0c1', { roughness: glossy ? 0.08 : 0.5, metalness: 0, side: THREE.DoubleSide, envMapIntensity: glossy ? 0.9 : 0.35 });
+    materials.set(key, material);
+    imageFor(id).then((img) => {
+      let [w, h] = tileSize(tiles[id]);
+      // The catalog writes a size either way round; the picture decides.
+      if ((img.width > img.height) !== (w > h) && img.width !== img.height) [w, h] = [h, w];
+      const px = 1024 / Math.max(w, h);
+      const rows = pattern === 'brick' ? 2 : 1;
       const canvas = document.createElement('canvas');
-      const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
-      canvas.width = Math.max(2, Math.round(img.width * scale));
-      canvas.height = Math.max(2, Math.round(img.height * scale));
+      canvas.width = Math.max(2, Math.round(w * px));
+      canvas.height = Math.max(2, Math.round(h * px)) * rows;
       const g = canvas.getContext('2d');
-      g.drawImage(img, 0, 0, canvas.width, canvas.height);
-      g.strokeStyle = 'rgba(90,80,68,.55)';
-      g.lineWidth = Math.max(1.5, canvas.width / 300);
-      g.strokeRect(0, 0, canvas.width, canvas.height);
+      const th = canvas.height / rows;
+      const joint = spacer > 0 ? Math.max(1, (spacer / 1000) * px) : 0;
+      const lay = (x, y) => {
+        g.drawImage(img, x, y, canvas.width, th);
+        if (!joint) return;
+        g.strokeStyle = grout;
+        g.lineWidth = joint;
+        g.strokeRect(x, y, canvas.width, th);
+      };
+      lay(0, 0);
+      if (rows === 2) {
+        lay(-canvas.width / 2, th);
+        lay(canvas.width / 2, th);
+      }
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      let [w, h] = tileSize(tiles[id]);
-      // The catalog writes a size either way round; the picture decides.
-      if ((img.width > img.height) !== (w > h) && img.width !== img.height) [w, h] = [h, w];
-      texture.repeat.set(1 / w, 1 / h);
+      texture.repeat.set(1 / w, 1 / (h * rows));
+      if (pattern === 'diagonal') texture.rotation = Math.PI / 4;
       material.map = texture;
       material.color.set('#ffffff');
       material.needsUpdate = true;
-      loaded.dispose();
-    });
+    }).catch(() => {});
     return material;
   }
 
@@ -97,7 +147,12 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   }
 
   function box(group, w, h, d, material, x, y, z) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    // Softened edges on anything furniture-sized; walls stay crisp.
+    const smallest = Math.min(w, h, d);
+    const geometry = smallest > 0.09
+      ? new RoundedBoxGeometry(w, h, d, 2, Math.min(0.05, smallest * 0.3))
+      : new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y + h / 2, z);
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
@@ -175,7 +230,41 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(0.06, 0.72, 0.06, M.dark, x + sx * (tw / 2 - 0.08), z + sz * (td / 2 - 0.08));
     };
 
-    if (type === 'bedroom') {
+    const plant = (x, z) => {
+      add(0.3, 0.4, 0.3, M.white, x, z);
+      for (const [dx, dy, dz, r] of [[0, 0.62, 0, 0.24], [0.1, 0.85, 0.05, 0.17], [-0.1, 0.8, -0.06, 0.15]]) {
+        const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), M.green);
+        leaf.position.set(x + dx, dy, z + dz);
+        leaf.castShadow = true;
+        group.add(leaf);
+      }
+    };
+    if (['living', 'bedroom', 'dining', 'lobby', 'office'].includes(type) && w > 2.6 && d > 2.6) plant(w / 2 - 0.3, -d / 2 + 0.3);
+    if (['living', 'bedroom'].includes(type) && w > 2.4 && d > 2.4) add(w * 0.6, 0.015, d * 0.45, M.fabric, 0, 0.1);
+
+    if (type === 'furniture') {
+      add(w, 0.75, d, M.wood, 0, 0);
+      add(w + 0.02, 0.04, d + 0.02, M.white, 0, 0, 0.75);
+    } else if (type === 'lift') {
+      add(w * 0.8, 2.2, 0.06, M.metal, 0, back + 0.1);
+      add(0.02, 2.2, 0.08, M.dark, 0, back + 0.11);
+    } else if (type === 'lobby' || type === 'sitting') {
+      for (const s of [-1, 1]) {
+        add(0.75, 0.42, 0.75, M.fabric, s * Math.min(0.9, w / 4), 0);
+        add(0.75, 0.4, 0.18, M.fabric, s * Math.min(0.9, w / 4), -0.3, 0.42);
+      }
+      table(0.55, 0.55, 0, Math.min(0.7, d / 4));
+    } else if (type === 'office') {
+      table(fit(1.4, w), 0.7, 0, 0);
+      add(0.5, 0.45, 0.5, M.dark, 0, 0.7);
+    } else if (type === 'pantry') {
+      add(w - 0.1, 0.9, 0.5, M.wood, 0, back + 0.28);
+      add(w - 0.1, 0.04, 0.54, M.white, 0, back + 0.29, 0.9);
+    } else if (type === 'washing') {
+      for (const s of [-1, 1]) add(0.6, 0.85, 0.6, M.white, s * Math.min(0.4, w / 4), back + 0.35);
+    } else if (type === 'garden') {
+      for (const [px, pz] of [[-0.3, -0.3], [0.3, -0.2], [-0.2, 0.3], [0.32, 0.32]]) plant(px * w, pz * d);
+    } else if (type === 'bedroom') {
       const bw = fit(1.7, w);
       const bd = fit(2.05, d);
       add(bw, 0.35, bd, M.wood, 0, back + bd / 2 + 0.05);
@@ -259,6 +348,9 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   let model = null;
   let walls = [];
   let flight = null;
+  let mode = 'orbit';
+  const look = { yaw: 0, pitch: -0.08 };
+  let glide = null;
 
   const rooms = () => (layout.floors[floorIndex] || layout.floors[0]).rooms;
 
@@ -275,7 +367,8 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       group.position.set(room.x + room.w / 2, 0, room.y + room.d / 2);
       group.userData.roomId = room.id;
 
-      const floor = surface(room.w, room.d, tileMaterial(room.floorTileId, flat('#d9d0c1', { side: THREE.DoubleSide })), room.x, room.y);
+      const plain = room.type === 'garden' ? flat('#6f9a55') : flat(mode === 'top' && !room.floorTileId ? room.color : '#d9d0c1', { side: THREE.DoubleSide });
+      const floor = surface(room.w, room.d, tileMaterial(room.floorTileId, room, plain), room.x, room.y);
       floor.rotation.x = -Math.PI / 2;
       // Overlapping spaces (a vanity inside a passage) must not flicker.
       floor.position.y = OPEN_PLAN.has(room.type) ? 0.006 : 0.001;
@@ -288,8 +381,8 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
           box(group, bw, 0.05, bd, M.metal, x, 0.95, z);
         }
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(group, 0.07, 1, 0.07, M.metal, sx * room.w / 2, 0, sz * room.d / 2);
-      } else if (!OPEN_PLAN.has(room.type) || focusId) {
-        const material = tileMaterial(room.wallTileId, M.wall);
+      } else if (!NO_WALLS.has(room.type) && !(room.type === 'other' && room.question) && (!OPEN_PLAN.has(room.type) || focusId)) {
+        const material = tileMaterial(room.wallTileId, room, M.wall);
         for (const side of ['north', 'south', 'east', 'west']) {
           const wall = buildWall(room, side, material);
           walls.push(wall);
@@ -297,6 +390,16 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
         }
       }
       furnish(group, room);
+      // Seen only from inside: a ceiling would hide the dollhouse view.
+      if (mode === 'walk' && !OUTDOOR.has(room.type)) {
+        const ceiling = surface(room.w, room.d, flat('#f3efe7', { emissive: '#4a4438' }));
+        ceiling.rotation.x = Math.PI / 2;
+        ceiling.position.y = WALL_HEIGHT;
+        ceiling.receiveShadow = false;
+        const lamp = new THREE.PointLight('#ffe2b8', Math.min(9, 2 + room.w * room.d * 0.25), 9, 1.8);
+        lamp.position.set(0, WALL_HEIGHT - 0.35, 0);
+        group.add(ceiling, lamp);
+      }
       model.add(group);
     }
     scene.add(model);
@@ -313,7 +416,9 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     const size = bounds.getSize(new THREE.Vector3());
     const span = Math.max(size.x, size.z, focusId ? 4 : 2.5);
     const fitting = span * (camera.aspect < 1 ? 1.2 / camera.aspect : 1) * (focusId ? 1.6 : 1.35);
-    const position = center.clone().add(new THREE.Vector3(fitting * 0.25, fitting * (focusId ? 0.75 : 0.95), fitting * 0.8));
+    const position = mode === 'top'
+      ? center.clone().add(new THREE.Vector3(0, fitting * 1.35, 0.01))
+      : center.clone().add(new THREE.Vector3(fitting * 0.25, fitting * (focusId ? 0.75 : 0.95), fitting * 0.8));
 
     sun.position.set(center.x + span * 0.6, span * 1.6 + 4, center.z + span * 0.4);
     sun.target.position.copy(center);
@@ -342,7 +447,32 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
 
   const toCamera = new THREE.Vector3();
   const at = new THREE.Vector3();
+  function walkFrame() {
+    if (glide) {
+      const t = Math.min(1, (performance.now() - glide.start) / glide.ms);
+      camera.position.lerpVectors(glide.from, glide.to, t * t * (3 - 2 * t));
+      if (t === 1) glide = null;
+    }
+    camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
+    for (const wall of walls) wall.scale.y = 1;
+    renderer.render(scene, camera);
+  }
+
+  function glideTo(x, z) {
+    const to = new THREE.Vector3(x, EYE, z);
+    glide = { start: performance.now(), from: camera.position.clone(), to, ms: Math.min(1800, 300 + camera.position.distanceTo(to) * 320) };
+  }
+
+  /** Stand just inside a space, facing across it. */
+  function standIn(room, jump) {
+    const to = new THREE.Vector3(room.x + room.w / 2, EYE, room.y + room.d - Math.min(0.5, room.d * 0.15));
+    look.yaw = 0;
+    look.pitch = -0.12;
+    if (jump) { camera.position.copy(to); glide = null; } else glideTo(to.x, to.z);
+  }
+
   renderer.setAnimationLoop(() => {
+    if (mode === 'walk') return walkFrame();
     if (flight) {
       const t = Math.min(1, (performance.now() - flight.start) / 900);
       const e = t * t * (3 - 2 * t);
@@ -356,33 +486,113 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       wall.getWorldPosition(at);
       toCamera.subVectors(camera.position, at);
       const inTheWay = toCamera.dot(wall.userData.outward) > 0;
-      const height = focusId ? (inTheWay ? 0.08 : 1) : (inTheWay ? 0.25 : CUT_HEIGHT / WALL_HEIGHT);
+      const height = mode === 'top' ? 0.12 : focusId ? (inTheWay ? 0.08 : 1) : (inTheWay ? 0.25 : CUT_HEIGHT / WALL_HEIGHT);
       wall.scale.y += (height - wall.scale.y) * 0.18;
     }
     renderer.render(scene, camera);
+    return undefined;
   });
 
   build();
   frame(false);
 
-  // A click (not a drag) on a floor in the whole view opens that space.
+  // A click (not a drag) opens a space; while walking it moves you there.
   let down = null;
+  let last = null;
   let picked = () => {};
-  renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; flight = null; });
+  renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; last = down; flight = null; });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (mode !== 'walk' || !last || !e.buttons) return;
+    look.yaw += (e.clientX - last[0]) * 0.004;
+    look.pitch = Math.max(-1.2, Math.min(1.2, look.pitch + (e.clientY - last[1]) * 0.004));
+    last = [e.clientX, e.clientY];
+  });
+  renderer.domElement.addEventListener('wheel', (e) => {
+    if (mode !== 'walk') return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.45 : -0.45;
+    glideTo(camera.position.x - Math.sin(look.yaw) * step, camera.position.z - Math.cos(look.yaw) * step);
+  }, { passive: false });
   renderer.domElement.addEventListener('pointerup', (e) => {
-    if (!down || focusId || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+    last = null;
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+    if (focusId && mode !== 'walk') return;
     const rect = renderer.domElement.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
-    const hit = ray.intersectObject(model, true).find((h) => h.object.userData.roomId);
-    if (hit) picked(hit.object.userData.roomId);
+    const hits = ray.intersectObject(model, true);
+    const hit = hits.find((h) => h.object.userData.roomId);
+    if (mode === 'walk') {
+      const point = hit ? hit.point : hits[0]?.point;
+      if (point) glideTo(point.x, point.z);
+      if (hit) picked(hit.object.userData.roomId);
+    } else if (hit) picked(hit.object.userData.roomId);
   });
 
+  const roomById = (id) => rooms().find((r) => r.id === id);
+
+  function setMode(next) {
+    mode = next;
+    controls.enabled = mode !== 'walk';
+    // Straight down for the plan: drag turns it, a full 360 degrees.
+    controls.maxPolarAngle = mode === 'top' ? 0.001 : Math.PI / 2 - 0.05;
+    controls.minPolarAngle = 0;
+    camera.fov = mode === 'walk' ? 70 : 45;
+    camera.updateProjectionMatrix();
+  }
+
   return {
-    showFloor(index) { floorIndex = index; focusId = null; build(); frame(true); },
-    showRoom(id) { focusId = id; build(); frame(true); },
+    showFloor(index) {
+      floorIndex = index;
+      focusId = null;
+      build();
+      if (mode === 'walk') standIn(rooms()[0], true); else frame(true);
+    },
+    showRoom(id) {
+      if (mode === 'walk') {
+        const room = id && roomById(id);
+        if (room) standIn(room, false);
+        return;
+      }
+      focusId = id;
+      build();
+      frame(true);
+    },
+    setMode(next) {
+      const from = focusId;
+      setMode(next);
+      focusId = null;
+      build();
+      if (mode === 'walk') standIn(roomById(from) || rooms()[0], true); else frame(false);
+    },
     refresh() { build(); },
     setAutoRotate(on) { controls.autoRotate = on; },
     onPick(fn) { picked = fn; },
+    /** An eye-level picture of one space, as the photo render's starting point. */
+    async snapshotRoom(id) {
+      const before = { mode, focusId };
+      setMode('walk');
+      focusId = null;
+      build();
+      const room = roomById(id);
+      standIn(room, true);
+      // Tile pictures load on their own time.
+      await Promise.allSettled([...images.values()]);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      walkFrame();
+      const small = document.createElement('canvas');
+      small.width = 1280;
+      small.height = 720;
+      const source = renderer.domElement;
+      const scale = Math.max(1280 / source.width, 720 / source.height);
+      small.getContext('2d').drawImage(source, (1280 - source.width * scale) / 2, (720 - source.height * scale) / 2, source.width * scale, source.height * scale);
+      const data = small.toDataURL('image/jpeg', 0.88).split(',')[1];
+      setMode(before.mode);
+      focusId = before.focusId;
+      build();
+      frame(false);
+      return data;
+    },
+    dispose() { renderer.setAnimationLoop(null); observer.disconnect(); renderer.dispose(); renderer.domElement.remove(); },
   };
 }

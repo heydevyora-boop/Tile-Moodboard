@@ -22,6 +22,7 @@ import libraryRoutes from './library.routes';
 import clientWishlistRoutes from './clientWishlist.routes';
 import sampleRoutes from './sample.routes';
 import floorPlanRoutes from './floorPlan.routes';
+import aiAdminRoutes from './aiAdmin.routes';
 import { companiesRouter, collectionsRouter, productsRouter } from './catalogHierarchy.routes';
 
 const router = Router();
@@ -32,6 +33,7 @@ router.use('/library', libraryRoutes);
 router.use('/client-wishlists', clientWishlistRoutes);
 router.use('/samples', sampleRoutes);
 router.use('/floor-plans', floorPlanRoutes);
+router.use('/ai-admin', aiAdminRoutes);
 router.use('/users', userRoutes);
 router.use('/roles', roleRoutes);
 router.use('/dashboard', dashboardRoutes);

@@ -317,6 +317,7 @@ export async function readVisualProfile(
       // A description, not a design. Low, so two generations from the
       // same picture search the catalog for the same thing.
       temperature: 0.1,
+      feature: 'Library reference reading',
     });
     profile = normaliseProfile(raw);
   } catch (err) {

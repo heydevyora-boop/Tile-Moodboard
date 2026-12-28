@@ -4190,6 +4190,22 @@ const ai = {
   // ============================================================
 
   // ============================================================
+  // AI CONTROL (owner and admin)
+  // ============================================================
+
+  const aiAdmin = {
+    usage: (days) => apiFetch(`/ai-admin/usage${qs({ days })}`).then((r) => r.data),
+    saveRates: (rates) => apiFetch('/ai-admin/rates', { method: 'PUT', body: rates }),
+    instructions: () => apiFetch('/ai-admin/instructions').then((r) => r.data),
+    saveInstruction: (key, text) => apiFetch(`/ai-admin/instructions/${key}`, { method: 'PUT', body: { text } }),
+    addReference: (body) => apiFetch('/ai-admin/references', { method: 'POST', body }).then((r) => r.data),
+    addChunk: (id, index, data) => apiFetch(`/ai-admin/references/${id}/chunks/${index}`, { method: 'PUT', body: { data } }),
+    readReference: (id) => apiFetch(`/ai-admin/references/${id}/read`, { method: 'POST', body: {} }).then((r) => r.data),
+    saveNotes: (id, notes) => apiFetch(`/ai-admin/references/${id}`, { method: 'PATCH', body: { notes } }),
+    removeReference: (id) => apiFetch(`/ai-admin/references/${id}`, { method: 'DELETE' }),
+  };
+
+  // ============================================================
   // FLOOR PLAN 3D
   // ============================================================
 
@@ -4199,7 +4215,13 @@ const ai = {
     create: (body) => apiFetch('/floor-plans', { method: 'POST', body }).then((r) => r.data),
     update: (id, body) => apiFetch(`/floor-plans/${id}`, { method: 'PATCH', body }).then((r) => r.data),
     remove: (id) => apiFetch(`/floor-plans/${id}`, { method: 'DELETE' }),
-    searchTiles: (search) => apiFetch(`/floor-plans/tiles${qs({ search })}`).then((r) => r.data),
+    searchTiles: (query) => apiFetch(`/floor-plans/tiles${qs(query)}`).then((r) => r.data),
+    facets: () => apiFetch('/floor-plans/facets').then((r) => r.data),
+    aiTiles: (id) => apiFetch(`/floor-plans/${id}/ai-tiles`, { method: 'POST', body: {} }).then((r) => r.data),
+    render: (id, roomId, snapshot) => apiFetch(`/floor-plans/${id}/renders`, { method: 'POST', body: { roomId, snapshot } }).then((r) => r.data),
+    setRequest: (id, requestId, done) => apiFetch(`/floor-plans/${id}/requests/${requestId}`, { method: 'PATCH', body: { done } }).then((r) => r.data),
+    addRequest: (token, body) => apiFetch(`/floor-plans/public/${encodeURIComponent(token)}/requests`, { method: 'POST', body, skipAuth: true }),
+    renderUrl: (token, renderId) => `${API_BASE}/floor-plans/public/${encodeURIComponent(token)}/renders/${encodeURIComponent(renderId)}`,
     // What the architect's link reads: no sign-in.
     getPublic: (token) => apiFetch(`/floor-plans/public/${encodeURIComponent(token)}`, { skipAuth: true }).then((r) => r.data),
     tileImageUrl: (token, tileId) => `${API_BASE}/floor-plans/public/${encodeURIComponent(token)}/tiles/${encodeURIComponent(tileId)}`,
@@ -4231,6 +4253,8 @@ const ai = {
     moodBoards,
 
     floorPlans,
+
+    aiAdmin,
 
     shared,
 

@@ -14,18 +14,21 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { TileType } from '@prisma/client';
 import { prisma } from '@db/connection';
 import { config } from '@config/index';
 import { AppError } from '@utils/AppError';
 import { isRealImageBuffer } from '@utils/fileSignature';
 import { geminiClient } from '@services/gemini.service';
+import { instructionsFor, referenceImagesFor } from '@services/aiInstruction.service';
 import { fetchReferenceImage } from '@services/libraryMatch.service';
 import { googleDriveClient } from '@services/googleDrive.service';
 import { driveFileIdFromUrl } from '@services/referenceImages.service';
 
 export const ROOM_TYPES = [
   'living', 'dining', 'bedroom', 'kitchen', 'bathroom', 'powder', 'vanity',
-  'balcony', 'parking', 'staircase', 'passage', 'study', 'pooja', 'utility', 'other',
+  'balcony', 'parking', 'staircase', 'passage', 'study', 'pooja', 'utility', 'lift', 'lobby',
+  'pantry', 'sitting', 'washing', 'garden', 'office', 'furniture', 'other',
 ] as const;
 export type RoomType = (typeof ROOM_TYPES)[number];
 
@@ -54,38 +57,77 @@ export interface Room {
   wallTileId: string | null;
   floorOptions: string[];
   wallOptions: string[];
+  /** Where the space sits on its drawing, each 0..1. */
+  box: Box | null;
+  color: string;
+  /** The AI could not tell what this is, and asks. */
+  question: string;
+  /** Laying: joint in mm, joint colour, pattern. */
+  spacer: number;
+  grout: string;
+  pattern: (typeof PATTERNS)[number];
+  /** The studio's answers that guide the AI's choice of tiles. */
+  brief: Brief;
+}
+
+export const PATTERNS = ['straight', 'brick', 'diagonal'] as const;
+
+export interface Box { x: number; y: number; w: number; h: number }
+export interface Brief { themes: string[]; colours: string[]; size: string; note: string; match: boolean }
+
+export interface Floor {
+  name: string;
+  /** Which uploaded file this floor is drawn on. */
+  page: number;
+  /** Metres for a box of full drawing width; null for hand-made floors. */
+  scale: number | null;
+  aspect: number;
+  rooms: Room[];
 }
 
 export interface Layout {
-  floors: Array<{ name: string; rooms: Room[] }>;
+  floors: Floor[];
 }
 
 export interface PlanFile {
   name: string;
   mimeType: string;
   data: string;
+  /** Pixel size of the drawing, so boxes keep their proportions. */
+  width?: number;
+  height?: number;
 }
 
+const PLAN_MODEL = process.env.FLOOR_PLAN_MODEL || 'gemini-3.5-flash';
+const RENDER_MODEL = process.env.FLOOR_PLAN_RENDER_MODEL || 'gemini-3.1-flash-image';
 const MAX_FLOORS = 6;
-const MAX_ROOMS_PER_FLOOR = 40;
+const MAX_ROOMS_PER_FLOOR = 80;
+export const TYPE_COLOURS: Record<RoomType, string> = {
+  living: '#e07a5f', dining: '#f2a65a', bedroom: '#6d8ee0', kitchen: '#e0b13c', bathroom: '#38a6c4', powder: '#5fc0b0',
+  vanity: '#8fd0c8', balcony: '#6fae5c', parking: '#8d8d99', staircase: '#a9785a', passage: '#c9b79c', study: '#8b6fc0',
+  pooja: '#e59a2f', utility: '#7f9a94', lift: '#c0504d', lobby: '#d08bb4', pantry: '#c7a23a', sitting: '#d9735f',
+  washing: '#4d8fb3', garden: '#4f9a4f', office: '#5b7bd0', furniture: '#7a5236', other: '#999999',
+};
 const OPTIONS_PER_SURFACE = 4;
 
 const READ_PLAN = `
-You are reading an architect's or interior designer's FLOOR PLAN drawing(s). List every space drawn on it so a 3D model can be built.
+You are reading an architect's or interior designer's FLOOR PLAN drawing(s), residential or commercial. Mark up every space so a studio can check it and a 3D model can be built.
 
 Return ONLY JSON:
-{"floors":[{"name":"Ground Floor","rooms":[{"name":"Master Bedroom","type":"bedroom","x":0,"y":0,"w":3.6,"d":4.2,
-"doors":[{"wall":"south","at":0.5,"width":0.9}],"windows":[{"wall":"north","at":0.5,"width":1.5}]}]}]}
+{"floors":[{"page":0,"name":"Ground Floor","rooms":[{"name":"Master Bedroom","type":"bedroom","box":[100,80,420,360],"w":3.6,"d":4.2,
+"question":"","doors":[{"wall":"south","at":0.5,"width":0.9}],"windows":[{"wall":"north","at":0.5,"width":1.5}]}]}]}
 
 Rules:
-- "type" is one of: ${ROOM_TYPES.join(', ')}. A washroom/toilet is "bathroom"; a veranda, terrace or sit-out is "balcony"; a porch or car space is "parking"; a wash-basin counter drawn as its own area is "vanity".
-- x, y, w, d are METRES. x grows to the right of the drawing, y grows downwards; (0,0) is the top-left of that floor's outline. w is the left-right size, d the top-bottom size.
-- Read the dimensions written on the drawing and convert feet/inches, mm or cm to metres. If none are written, estimate from doors (about 0.9 m wide) and furniture.
-- Keep rooms where they are drawn, sharing edges with their neighbours and not overlapping. Use the closest rectangle for an irregular room.
-- "north" is the top wall on the drawing, "south" the bottom, "west" the left, "east" the right. "at" is the centre of the opening along the wall from 0 (left or top end) to 1.
-- One entry in "floors" per floor shown. Include only spaces really on the drawing; never invent one.
+- "page" is the index of the attached file the floor is drawn on, starting at 0. One entry per floor shown.
+- "box" is [ymin, xmin, ymax, xmax] of the space on that drawing, each 0..1000 of the whole image. Follow the inner face of its walls exactly.
+- "type" is one of: ${ROOM_TYPES.join(', ')}. A washroom or toilet is "bathroom"; veranda, terrace or sit-out "balcony"; a porch or car space "parking"; a wash-basin counter area "vanity"; fixed furniture, counters and panels (for example ceiling cassette panels) "furniture".
+- w and d are the space's left-right and top-bottom size in METRES, from the written dimensions (convert feet/inches, mm, cm); estimate if none are written.
+- If you cannot tell what a space or a drawn shape is, still include it with type "other" and put a short question for the studio in "question". Never guess silently and never invent a space that is not drawn.
+- "north" is the top wall on the drawing. "at" is the centre of an opening along the wall, 0 (left or top end) to 1.
 - If the drawing is not a floor plan, return {"floors":[]}.
 `.trim();
+
+const round = (n: number) => Math.round(n * 100) / 100;
 
 function num(value: unknown, fallback: number, min: number, max: number): number {
   const n = Number(value);
@@ -114,6 +156,18 @@ function ids(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').slice(0, 12) : [];
 }
 
+function box(value: unknown): Box | null {
+  const b = value as Box | null;
+  if (!b || ![b.x, b.y, b.w, b.h].every((n) => Number.isFinite(Number(n)))) return null;
+  const x = Math.min(0.99, Math.max(0, Number(b.x)));
+  const y = Math.min(0.99, Math.max(0, Number(b.y)));
+  return { x, y, w: Math.min(1 - x, Math.max(0.005, Number(b.w))), h: Math.min(1 - y, Math.max(0.005, Number(b.h))) };
+}
+
+function words(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((v) => text(v, '')).filter(Boolean).slice(0, 6) : [];
+}
+
 export function normaliseLayout(raw: unknown): Layout {
   const floors = (raw as Layout | null)?.floors;
   if (!Array.isArray(floors)) return { floors: [] };
@@ -121,47 +175,99 @@ export function normaliseLayout(raw: unknown): Layout {
   const seen = new Set<string>();
 
   return {
-    floors: floors.slice(0, MAX_FLOORS).map((floor, f) => ({
-      name: text(floor?.name, `Floor ${f + 1}`),
-      rooms: (Array.isArray(floor?.rooms) ? floor.rooms : [])
-        .filter((r) => r && typeof r === 'object')
-        .slice(0, MAX_ROOMS_PER_FLOOR)
-        .map((r) => {
-          counter += 1;
-          let id = typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id) ? r.id : `r${counter}`;
-          while (seen.has(id)) id = `${id}-${counter}`;
-          seen.add(id);
-          return {
-            id,
-            name: text(r.name, `Space ${counter}`),
-            type: ROOM_TYPES.includes(r.type) ? r.type : 'other',
-            x: num(r.x, 0, 0, 200),
-            y: num(r.y, 0, 0, 200),
-            w: num(r.w, 3, 0.5, 60),
-            d: num(r.d, 3, 0.5, 60),
-            doors: openings(r.doors),
-            windows: openings(r.windows),
-            floorTileId: typeof r.floorTileId === 'string' ? r.floorTileId : null,
-            wallTileId: typeof r.wallTileId === 'string' ? r.wallTileId : null,
-            floorOptions: ids(r.floorOptions),
-            wallOptions: ids(r.wallOptions),
-          };
-        }),
-    })).filter((floor) => floor.rooms.length > 0),
+    floors: floors.slice(0, MAX_FLOORS).map((floor, f) => {
+      const scale = Number(floor?.scale) > 0 ? Number(floor.scale) : null;
+      const aspect = Number(floor?.aspect) > 0 ? Number(floor.aspect) : 1;
+      return {
+        name: text(floor?.name, `Floor ${f + 1}`),
+        page: num(floor?.page, 0, 0, 3),
+        scale,
+        aspect,
+        rooms: (Array.isArray(floor?.rooms) ? floor.rooms : [])
+          .filter((r) => r && typeof r === 'object')
+          .slice(0, MAX_ROOMS_PER_FLOOR)
+          .map((r) => {
+            counter += 1;
+            let id = typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id) ? r.id : `r${counter}`;
+            while (seen.has(id)) id = `${id}-${counter}`;
+            seen.add(id);
+            const type: RoomType = ROOM_TYPES.includes(r.type) ? r.type : 'other';
+            const marked = box(r.box);
+            // The marked box is the truth where there is one: moving it on
+            // the drawing moves the space in 3D.
+            const at = marked && scale
+              ? { x: marked.x * scale, y: (marked.y / aspect) * scale, w: marked.w * scale, d: (marked.h / aspect) * scale }
+              : r;
+            return {
+              id,
+              name: text(r.name, `Space ${counter}`),
+              type,
+              x: num(at.x, 0, 0, 500),
+              y: num(at.y, 0, 0, 500),
+              w: num(at.w, 3, 0.2, 200),
+              d: num(at.d, 3, 0.2, 200),
+              box: marked,
+              color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : TYPE_COLOURS[type],
+              question: String(r.question ?? '').slice(0, 200),
+              doors: openings(r.doors),
+              windows: openings(r.windows),
+              floorTileId: typeof r.floorTileId === 'string' ? r.floorTileId : null,
+              wallTileId: typeof r.wallTileId === 'string' ? r.wallTileId : null,
+              floorOptions: ids(r.floorOptions),
+              wallOptions: ids(r.wallOptions),
+              spacer: num(r.spacer, 2, 0, 12),
+              grout: /^#[0-9a-f]{6}$/i.test(r.grout) ? r.grout : '#b9b0a2',
+              pattern: PATTERNS.includes(r.pattern) ? r.pattern : 'straight',
+              brief: {
+                themes: words(r.brief?.themes),
+                colours: words(r.brief?.colours),
+                size: String(r.brief?.size ?? '').slice(0, 30),
+                note: String(r.brief?.note ?? '').slice(0, 500),
+                match: r.brief?.match === true,
+              },
+            };
+          }),
+      };
+    }).filter((floor) => floor.rooms.length > 0),
   };
 }
 
-export async function analysePlan(files: PlanFile[]): Promise<Layout> {
-  const raw = await geminiClient.generateJSON<unknown>(READ_PLAN, {
-    images: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
-    temperature: 0.1,
-    maxOutputTokens: 32768,
-    // One long attempt: the serverless function ends at 60s, so a second
-    // try could never finish.
-    timeoutMs: 55_000,
-    maxRetries: 0,
+interface ReadRoom { box?: number[]; w?: number; d?: number; [key: string]: unknown }
+
+const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+export async function analysePlan(files: PlanFile[], userId?: string, detail?: string): Promise<Layout> {
+  const own = await instructionsFor(['floorplan.analyse']);
+  const raw = await geminiClient.generateJSON<{ floors?: Array<{ page?: number; name?: string; rooms?: ReadRoom[] }> }>(
+    own ? `${READ_PLAN}\n\nThe studio's own instructions:\n${own}` : READ_PLAN,
+    {
+      images: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
+      temperature: 0.1,
+      maxOutputTokens: 32768,
+      model: PLAN_MODEL,
+      feature: 'Floor plan reading',
+      detail,
+      userId,
+      // One long attempt: the serverless function ends at 60s.
+      timeoutMs: 55_000,
+      maxRetries: 0,
+    },
+  );
+
+  const floors = (raw.floors ?? []).map((floor) => {
+    const page = Math.min(files.length - 1, Math.max(0, Number(floor.page) || 0));
+    const aspect = (files[page]?.width || 1) / (files[page]?.height || 1);
+    const rooms = (floor.rooms ?? []).map((room) => {
+      const [y0, x0, y1, x1] = (room.box ?? []).map((v) => Number(v) / 1000);
+      return { ...room, box: x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null };
+    });
+    // One scale for the whole drawing, from every room's stated size.
+    const scales = rooms.flatMap((r) => (r.box ? [Number(r.w) / r.box.w, (Number(r.d) / r.box.h) * aspect] : []))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return { name: floor.name, page, aspect, scale: scales.length ? round(median(scales)) : null, rooms };
   });
-  const layout = normaliseLayout(raw);
+
+  const layout = normaliseLayout({ floors });
   if (layout.floors.length === 0) {
     throw AppError.badRequest('No rooms could be read from this file. Upload a clear floor plan drawing.');
   }
@@ -188,6 +294,14 @@ const ROOM_WORDS: Record<RoomType, string[]> = {
   study: ['study', 'office', 'bed'],
   pooja: ['pooja', 'temple'],
   utility: ['utility', 'kitchen', 'wash'],
+  lift: ['lift', 'lobby'],
+  lobby: ['lobby', 'living'],
+  pantry: ['pantry', 'kitchen'],
+  sitting: ['living', 'sitting'],
+  washing: ['wash', 'utility'],
+  garden: ['outdoor', 'garden'],
+  office: ['office'],
+  furniture: [],
   other: ['living'],
 };
 
@@ -198,6 +312,9 @@ export interface TileSummary {
   finish: string | null;
   type: string;
   productCode: string | null;
+  colorTone: string | null;
+  material: string | null;
+  collection: string | null;
   bestRoom: string | null;
   imageUrl: string | null;
   brand: string;
@@ -205,7 +322,7 @@ export interface TileSummary {
 
 const TILE_SELECT = {
   id: true, name: true, size: true, finish: true, type: true,
-  productCode: true, bestRoom: true, imageUrl: true,
+  productCode: true, bestRoom: true, imageUrl: true, colorTone: true, material: true, collection: true,
   brand: { select: { name: true } },
 } as const;
 
@@ -267,25 +384,153 @@ export async function tilesFor(layout: Layout): Promise<Record<string, TileSumma
   return Object.fromEntries(rows.map((t) => [t.id, summary(t)]));
 }
 
-export async function searchTiles(query: string): Promise<TileSummary[]> {
-  const q = query.trim();
+export interface TileQuery { search?: string; brand?: string; size?: string; category?: string }
+
+export async function searchTiles(query: TileQuery): Promise<TileSummary[]> {
+  const q = query.search?.trim();
   const rows = await prisma.tile.findMany({
     where: {
       inStock: true,
       imageUrl: { not: null },
+      ...(query.brand ? { brand: { name: query.brand } } : {}),
+      ...(query.size ? { size: query.size } : {}),
+      ...(query.category ? { type: query.category as TileType } : {}),
       ...(q ? {
         OR: [
           { name: { contains: q, mode: 'insensitive' as const } },
           { productCode: { contains: q, mode: 'insensitive' as const } },
+          { colorTone: { contains: q, mode: 'insensitive' as const } },
+          { collection: { contains: q, mode: 'insensitive' as const } },
           { brand: { name: { contains: q, mode: 'insensitive' as const } } },
         ],
       } : {}),
     },
     select: TILE_SELECT,
     orderBy: { createdAt: 'desc' },
-    take: 40,
+    take: 60,
   });
   return rows.map(summary);
+}
+
+export async function tileFacets() {
+  const where = { inStock: true, imageUrl: { not: null } };
+  const [brands, sizes, types] = await Promise.all([
+    prisma.brand.findMany({ where: { tiles: { some: where } }, select: { name: true }, orderBy: { name: 'asc' } }),
+    prisma.tile.findMany({ where, distinct: ['size'], select: { size: true } }),
+    prisma.tile.findMany({ where, distinct: ['type'], select: { type: true } }),
+  ]);
+  return {
+    brands: brands.map((b) => b.name),
+    sizes: sizes.map((t) => t.size).filter((v): v is string => !!v).sort(),
+    categories: types.map((t) => t.type),
+  };
+}
+
+const NOT_TILED: RoomType[] = ['furniture', 'garden'];
+
+/**
+ * The AI picks each space's tiles from the catalog, guided by the
+ * studio's instructions for that kind of room and by the answers given.
+ */
+export async function chooseTiles(layout: Layout, userId?: string, detail?: string): Promise<Layout> {
+  const rows = await prisma.tile.findMany({
+    where: { inStock: true, imageUrl: { not: null } },
+    select: TILE_SELECT,
+    orderBy: { createdAt: 'desc' },
+    take: 2000,
+  });
+  if (rows.length === 0) throw AppError.badRequest('The catalog has no tiles with pictures yet.');
+
+  const rooms = layout.floors.flatMap((f) => f.rooms).filter((r) => !NOT_TILED.includes(r.type));
+  // A manageable shortlist: what matches the answers first.
+  const wanted = rooms.flatMap((r) => [...r.brief.colours, ...r.brief.themes, r.brief.size]).filter(Boolean).map((w) => w.toLowerCase());
+  const shortlist = rows
+    .map((t) => {
+      const hay = [t.name, t.colorTone, t.collection, t.material, t.finish, t.size, t.bestRoom].join(' ').toLowerCase();
+      return { t, score: wanted.filter((w) => hay.includes(w)).length };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 250)
+    .map(({ t }) => t);
+
+  const types = [...new Set(rooms.map((r) => r.type))];
+  const own = await instructionsFor(['floorplan.select', ...types.map((t) => `floorplan.room.${t}`)]);
+  const prompt = [
+    'You are the tile designer of a studio. Choose tiles for every space below, ONLY from the catalog listed, by id.',
+    'For each space give 3 floor options and 3 wall options, best first. Keep the whole home or office coherent: a space marked match=true follows the themes and colours of the other spaces.',
+    'Floors need floor-suitable tiles (BASE or LARGE_FORMAT_BASE where possible); avoid BORDER tiles. Bathrooms and balconies need matte or anti-skid floors when the catalog says so.',
+    'Return ONLY JSON: {"rooms":[{"id":"r1","floor":["id"],"wall":["id"]}]}',
+    own ? `\nTHE STUDIO'S INSTRUCTIONS (follow them over the general rules):\n${own}` : '',
+    '\nSPACES:',
+    JSON.stringify(rooms.map((r) => ({
+      id: r.id, name: r.name, type: r.type, areaM2: round(r.w * r.d),
+      themes: r.brief.themes, colours: r.brief.colours, size: r.brief.size || undefined, note: r.brief.note || undefined, match: r.brief.match,
+    }))),
+    '\nCATALOG:',
+    JSON.stringify(shortlist.map((t) => ({
+      id: t.id, name: t.name, size: t.size, type: t.type, finish: t.finish, colour: t.colorTone,
+      material: t.material, collection: t.collection, brand: t.brand.name,
+    }))),
+  ].join('\n');
+
+  const answer = await geminiClient.generateJSON<{ rooms?: Array<{ id: string; floor?: string[]; wall?: string[] }> }>(prompt, {
+    temperature: 0.3,
+    maxOutputTokens: 32768,
+    model: PLAN_MODEL,
+    feature: 'Floor plan tile selection',
+    detail,
+    userId,
+    timeoutMs: 55_000,
+    maxRetries: 0,
+  });
+
+  const known = new Set(shortlist.map((t) => t.id));
+  for (const room of rooms) {
+    const picked = answer.rooms?.find((r) => r.id === room.id);
+    const floor = (picked?.floor ?? []).filter((id) => known.has(id)).slice(0, OPTIONS_PER_SURFACE);
+    const wall = (picked?.wall ?? []).filter((id) => known.has(id)).slice(0, OPTIONS_PER_SURFACE);
+    room.floorOptions = floor;
+    room.wallOptions = wall;
+    room.floorTileId = floor[0] ?? null;
+    room.wallTileId = wall[0] ?? null;
+  }
+  // Anything the model skipped still gets a suggestion.
+  return suggestTiles(layout);
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Photoreal picture of one space
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function photoRender(room: Room, snapshot: string, userId?: string, detail?: string) {
+  const tileIds = [room.floorTileId, room.wallTileId].filter((v): v is string => !!v);
+  const tiles = await prisma.tile.findMany({ where: { id: { in: tileIds } }, select: TILE_SELECT });
+  const images = [{ mimeType: 'image/jpeg', data: snapshot }];
+  const captions: string[] = [];
+  for (const [surface, id] of [['floor', room.floorTileId], ['wall', room.wallTileId]] as const) {
+    const tile = tiles.find((t) => t.id === id);
+    const picture = tile?.imageUrl ? await readTileImage(tile.imageUrl) : null;
+    if (!tile || !picture) continue;
+    images.push({ mimeType: picture.mimeType, data: picture.bytes.toString('base64') });
+    captions.push(`Image ${images.length}: the ${surface} tile "${tile.name}" (${tile.size ?? 'size unknown'}, ${tile.finish ?? 'finish unknown'}).`);
+  }
+  const keys = ['floorplan.render', `floorplan.room.${room.type}`];
+  const references = await referenceImagesFor(keys, 2);
+  if (references.length) captions.push(`The last ${references.length} image(s) are style references for mood and lighting only.`);
+  const own = await instructionsFor(keys);
+  const prompt = [
+    `Turn image 1 into a photorealistic architectural visualisation of this ${room.name} (${room.type}), ${room.w} x ${room.d} metres.`,
+    'Image 1 is a rough 3D model: keep its camera, room proportions, walls, openings and furniture positions, but make materials, furniture, daylight, shadows and reflections completely real, like a high-end resort brochure.',
+    'The tiles must be exactly the ones shown: same colour, pattern, veining and size. Do not add text or watermarks.',
+    ...captions,
+    own,
+  ].filter(Boolean).join('\n');
+  return geminiClient.generateImage(prompt, [...images, ...references], {
+    model: RENDER_MODEL,
+    feature: 'Floor plan photo render',
+    detail: detail ? `${detail} · ${room.name}` : room.name,
+    userId,
+  });
 }
 
 /**

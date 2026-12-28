@@ -7,166 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>
-  :root { --ink:#1A1512; --paper:#F7F3EC; --card:#fff; --line:#E7DFD1; --sand:#F4EEE3; --gold:#8A6A3B; --gold-light:#E3C58E; --muted:#8B8177; --text2:#5B5147; --err:#A8552A; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--paper); color:var(--ink); font-family:'DM Sans',sans-serif; -webkit-font-smoothing:antialiased; }
-  a { color:var(--gold); text-decoration:none; }
-  .mono { font-family:'JetBrains Mono',monospace; }
-  .serif { font-family:'Playfair Display',serif; }
-  button { font-family:inherit; }
-  img { max-width:100%; }
-  ::-webkit-scrollbar { width:10px; height:10px; }
-  ::-webkit-scrollbar-thumb { background:#DED3C0; border-radius:8px; border:3px solid var(--paper); }
-  @keyframes fadeIn { from{opacity:0} to{opacity:1} }
-  @keyframes rise { from{opacity:0; transform:translateY(14px)} to{opacity:1; transform:none} }
-  @keyframes shimmer { from{background-position:180% 0} to{background-position:-180% 0} }
-
-  .layout { display:flex; height:100vh; overflow:hidden; }
-  .sidebar { flex:0 0 auto; width:266px; height:100%; display:flex; flex-direction:column; background:#FCFAF6; border-right:1px solid var(--line); overflow-y:auto; }
-  .brand { padding:26px 22px 20px; border-bottom:1px solid #EFE7DA; }
-  .brand .name { font-size:19px; letter-spacing:.14em; line-height:1.1; }
-  .brand-row { display:flex; align-items:center; gap:10px; }
-  .brand-mark { flex:0 0 auto; width:30px; height:30px; border-radius:7px; display:block; }
-  /* The name div carries BOTH .brand and .name, so .brand's own
-     22px padding was landing on it a second time and pushing the
-     wordmark 22px clear of the mark, and .brand's border-bottom was
-     drawing a second rule under it. Inside the row it is a wordmark,
-     not a block: it shrink-wraps, carries neither, and the only space
-     between the two is the gap above. */
-  .brand-row .name { padding:0; border-bottom:none; flex:0 0 auto; }
-  .brand .tag { font-size:9px; letter-spacing:.22em; color:var(--muted); margin-top:6px; }
-  .nav { padding:20px 14px 8px; }
-  .nav-label { font-size:9.5px; letter-spacing:.2em; color:#A0968A; padding:0 8px 10px; }
-  .nav-items { display:flex; flex-direction:column; gap:3px; }
-  .nav-item { display:flex; align-items:center; gap:12px; width:100%; min-height:48px; padding:0 12px; border:none; border-radius:12px; cursor:pointer; font-size:14px; text-align:left; background:transparent; color:#4A4038; }
-  .nav-item.active { background:var(--ink); color:#FBF6EC; font-weight:500; }
-  .nav-item:not(.active):hover { background:#F1EADD; }
-  .nav-item .lbl { flex:1; }
-  .nav-item .badge { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.08em; padding:3px 7px; border-radius:100px; background:#F1EADD; color:var(--muted); }
-  .nav-item.active .badge { background:rgba(227,197,142,.2); color:var(--gold-light); }
-  .profile-wrap { margin-top:auto; padding:18px 16px; }
-  .profile { display:flex; align-items:center; gap:11px; padding:12px; background:var(--sand); border:1px solid var(--line); border-radius:14px; }
-  .avatar-circle { width:36px; height:36px; flex:0 0 auto; border-radius:50%; background:linear-gradient(150deg,#C09A5E,var(--gold)); display:grid; place-items:center; font-size:13px; color:#FFF8EC; }
-  .profile .name { font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .profile .role { font-size:9px; letter-spacing:.14em; color:var(--muted); }
-  .logout-btn { margin-top:10px; width:100%; padding:8px; background:transparent; border:1px solid var(--line); border-radius:10px; cursor:pointer; font-size:10px; letter-spacing:.1em; color:var(--muted); }
-  .logout-btn:hover { color:var(--ink); border-color:#C7B393; }
-
-  .main { flex:1; min-width:0; overflow-y:auto; padding:clamp(22px,3vw,44px); }
-  .stage { animation:fadeIn .35s ease both; max-width:1100px; }
-
-  .eyebrow { display:flex; align-items:center; gap:9px; font-size:10px; letter-spacing:.2em; color:var(--gold); }
-  .dot { width:6px; height:6px; border-radius:50%; background:var(--gold); flex:0 0 auto; }
-  h1.page-h1 { font-weight:600; font-size:clamp(28px,3.8vw,44px); line-height:1.08; margin:12px 0 0; }
-  .page-sub { max-width:660px; margin:12px 0 0; font-size:clamp(14px,1.1vw,16px); line-height:1.55; color:var(--text2); }
-
-  .search-box { display:flex; align-items:center; gap:9px; padding:0 14px; height:46px; max-width:420px; background:#fff; border:1px solid var(--line); border-radius:12px; margin-top:20px; }
-  .search-box input { flex:1; min-width:0; border:none; outline:none; background:transparent; font-size:12px; letter-spacing:.02em; color:var(--ink); }
-
-  .chip-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
-  .chip { padding:9px 14px; border-radius:100px; cursor:pointer; font-size:10px; letter-spacing:.1em; background:var(--card); color:#4A4038; border:1px solid var(--line); }
-  .chip.selected { background:var(--ink); color:#FBF6EC; border-color:var(--ink); }
-
-  .skeleton-grid { display:flex; flex-direction:column; gap:10px; margin-top:20px; }
-  .skeleton { height:74px; border-radius:16px; background:linear-gradient(90deg,#F1EADD 20%,#F8F3E9 50%,#F1EADD 80%); background-size:200% 100%; animation:shimmer 1.4s linear infinite; }
-
-  .empty-state { padding:clamp(28px,4vw,48px) clamp(20px,3vw,32px); background:#fff; border:1px dashed #D8C9AE; border-radius:20px; text-align:center; margin-top:20px; }
-  .empty-icon { width:58px; height:58px; margin:0 auto; border-radius:16px; background:var(--sand); display:grid; place-items:center; }
-  .empty-title { font-weight:600; font-size:clamp(20px,2.2vw,26px); margin:18px 0 0; }
-  .empty-desc { max-width:380px; margin:10px auto 0; font-size:14px; line-height:1.55; color:var(--text2); }
-  .btn-primary { min-height:52px; padding:0 22px; margin-top:20px; background:var(--ink); color:#FBF6EC; border:none; border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
-  .btn-primary:hover { background:#33291F; }
-
-  .sessions-list { display:flex; flex-direction:column; gap:8px; margin-top:20px; }
-  .session-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; width:100%; text-align:left; padding:14px 16px; background:var(--sand); border:1px solid transparent; border-radius:16px; cursor:pointer; animation:rise .4s ease both; }
-  .session-row:hover { background:#EFE7DA; border-color:#E1D5BF; }
-  .session-icon { width:44px; height:44px; flex:0 0 auto; border-radius:12px; background:#E3D8C4; display:grid; place-items:center; }
-  .session-main { flex:1; min-width:180px; display:flex; flex-direction:column; gap:4px; }
-  .session-main .client { font-size:16.5px; }
-  .session-main .meta { font-size:10px; letter-spacing:.1em; color:var(--muted); }
-  .session-spec { font-size:10px; color:#4A4038; min-width:140px; }
-  .status-pill { font-size:9px; letter-spacing:.1em; white-space:nowrap; padding:7px 10px; border-radius:100px; }
-  .status-pill.approved { background:#F7DFBB; color:#6E5228; }
-  .status-pill.neutral { background:#EDE8DF; color:#5B5147; }
-  .status-pill.rejected { background:#F6E6DC; color:var(--err); }
-
-  .load-more-row { display:flex; justify-content:center; margin-top:22px; }
-  .btn-secondary { min-height:48px; padding:0 22px; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
-  .btn-secondary:hover:not(:disabled) { background:#F1EADD; }
-  .btn-secondary:disabled { opacity:.5; cursor:not-allowed; }
-
-  /* ---- detail ---- */
-  .detail-back { display:flex; align-items:center; gap:10px; min-height:44px; padding:0 4px; background:transparent; border:none; cursor:pointer; font-size:10px; letter-spacing:.18em; color:var(--muted); }
-  .detail-back:hover { color:var(--ink); }
-  .detail-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-top:6px; }
-  .detail-head h1 { font-weight:600; font-size:clamp(26px,3.4vw,40px); line-height:1.14; margin:0; }
-  .detail-head .sub { font-size:10px; letter-spacing:.14em; color:var(--muted); margin-top:8px; }
-  .detail-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:clamp(14px,1.8vw,22px); margin-top:clamp(18px,2.2vw,26px); }
-  .thumb-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; border-radius:16px; overflow:hidden; }
-  .thumb { width:100%; height:100px; background:var(--sand); overflow:hidden; }
-  .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
-  .facts-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(132px,100%),1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
-  .fact-cell { background:var(--sand); padding:14px 16px; }
-  .fact-cell .k { font-size:8.5px; letter-spacing:.16em; color:var(--muted); }
-  .fact-cell .v { font-size:18px; margin-top:7px; line-height:1.2; }
-  .formula-lbl { font-size:9.5px; letter-spacing:.18em; color:var(--muted); margin-top:4px; }
-  .formula-list { display:flex; flex-direction:column; gap:1px; background:var(--line); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
-  .formula-row { display:flex; gap:12px; align-items:center; background:#fff; padding:13px 15px; }
-  .formula-row img { width:32px; height:32px; flex:0 0 auto; border-radius:9px; object-fit:cover; background:var(--sand); }
-  .formula-role { width:58px; flex:0 0 auto; font-size:9px; letter-spacing:.14em; color:var(--muted); text-transform:uppercase; }
-  .formula-val { flex:1; min-width:0; font-size:10.5px; color:#3A322A; }
-  .products-list { display:flex; flex-direction:column; gap:10px; }
-  .product-row { display:flex; gap:14px; align-items:center; padding:12px; background:#fff; border:1px solid var(--line); border-radius:14px; }
-  .product-row img { width:48px; height:48px; flex:0 0 auto; border-radius:12px; object-fit:cover; background:var(--sand); }
-  .product-row .pn { display:block; font-size:14px; font-weight:500; }
-  .product-row .ps { display:block; font-size:9.5px; letter-spacing:.08em; color:var(--muted); margin-top:6px; }
-  .stock-badge { font-size:8.5px; letter-spacing:.08em; }
-  .stock-yes { color:#6E5228; }
-  .stock-no { color:var(--err); }
-  .detail-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(186px,100%),1fr)); gap:10px; margin-top:auto; padding-top:8px; }
-  .btn-detail-primary { display:flex; align-items:center; justify-content:center; gap:10px; min-height:54px; padding:0 16px; background:var(--ink); color:#FBF6EC; border:none; border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
-  .btn-detail-primary:hover { background:#33291F; }
-  .btn-detail-secondary { display:flex; align-items:center; justify-content:center; gap:10px; min-height:54px; padding:0 16px; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
-  .btn-detail-secondary:hover { background:#F1EADD; }
-  .btn-detail-dashed { display:flex; align-items:center; justify-content:center; gap:10px; min-height:54px; padding:0 16px; background:transparent; color:#4A4038; border:1px dashed #D8C9AE; border-radius:13px; cursor:pointer; font-size:10.5px; letter-spacing:.14em; }
-  .btn-detail-dashed:hover { background:#EFE7DA; }
-
-  .modal-overlay { position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(26,21,18,.55); }
-  .modal-box { width:min(480px,100%); background:var(--card); border:1px solid var(--line); border-radius:20px; padding:24px; }
-  .modal-box h3 { font-weight:600; font-size:20px; margin:0 0 6px; }
-  .modal-box p { margin:0 0 16px; font-size:13.5px; color:var(--text2); line-height:1.5; }
-  .link-row { display:flex; gap:8px; align-items:center; padding:0 14px; height:48px; background:var(--sand); border:1px solid var(--line); border-radius:12px; }
-  .link-row input { flex:1; min-width:0; border:none; outline:none; background:transparent; font-size:11.5px; color:var(--ink); }
-  .modal-actions { display:flex; gap:10px; margin-top:16px; }
-
-  @media (max-width: 860px) {
-    .sidebar { display:none; }
-    .main { padding:18px; }
-  }
-
-  .panel { background:#fff; border:1px solid var(--line); border-radius:18px; padding:20px; margin-top:20px; }
-  .field { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--text2); margin-bottom:12px; max-width:420px; }
-  input, select { font-family:inherit; font-size:13px; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:#fff; color:var(--ink); }
-  .row-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:16px; }
-  .row-actions .btn-primary { margin-top:0; min-height:48px; }
-  .err { color:var(--err); font-size:13px; margin-top:12px; }
-  .drawing { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
-  .drawing img, .drawing svg, .drawing embed { width:100%; max-height:420px; object-fit:contain; border:1px solid var(--line); border-radius:12px; background:#fff; }
-  .drawing embed { height:420px; }
-  .space { border:1px solid var(--line); border-radius:14px; padding:14px; margin-top:10px; background:#FCFAF6; }
-  .space .dims { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:11px; color:var(--muted); }
-  .space .dims input[type=number] { width:74px; }
-  .surfaces { display:flex; flex-wrap:wrap; gap:18px; margin-top:12px; font-size:10px; letter-spacing:.14em; color:var(--muted); }
-  .swatches { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
-  .swatches button { width:52px; height:52px; padding:0; border:2px solid var(--line); border-radius:9px; overflow:hidden; background:#eee; cursor:pointer; font-size:11px; }
-  .swatches button.on { border-color:var(--gold); box-shadow:0 0 0 2px var(--gold); }
-  .swatches img { width:100%; height:100%; object-fit:cover; display:block; }
-  .overlay { position:fixed; inset:0; background:rgba(26,21,18,.45); display:grid; place-items:center; z-index:50; padding:20px; }
-  .modal { background:#fff; border-radius:18px; padding:20px; width:min(640px,100%); max-height:80vh; overflow:auto; }
-  .modal .swatches button { width:96px; height:96px; }
-</style>
-
+<link rel="stylesheet" href="assets/studio.css">
 <link rel="stylesheet" href="assets/sidebar.css">
 </head>
 <body>
@@ -199,74 +40,51 @@
 <div id="modalHost"></div>
 
 <script src="assets/api-client.js"></script>
-<script>
-(function () {
-  'use strict';
+<script src="assets/studio-shell.js"></script>
+<script type="module">
+  import { createViewer } from './assets/floorplan-3d.js';
+  import * as pdfjs from './assets/vendor/pdfjs/pdf.min.mjs';
+  pdfjs.GlobalWorkerOptions.workerSrc = './assets/vendor/pdfjs/pdf.worker.min.mjs';
 
-  const NAV_ITEMS = [
-    { id: 'moodboard', label: 'Mood Board', href: 'mood-board.html', ready: true },
-    { id: 'generations', label: 'Recent Generations', href: 'recent-generations.html', ready: true },
-    { id: 'projects', label: 'Projects', href: 'projects.html', ready: true },
-    { id: 'catalog', label: 'Catalog', href: 'catalog.html', ready: true },
-    { id: 'library', label: "De\u2019vyora Library", href: 'devyora-library.html', ready: true },
-    { id: 'samples', label: 'Sample Placement', href: 'sample-placement.html', ready: true },
-    { id: 'floorplans', label: 'Floor Plan 3D', href: 'floor-plans.html', ready: true },
-    { id: 'clients', label: 'Client Wishlists', href: 'client-wishlists.html', ready: true, owner: true },
-  ];
+  const { esc } = Studio;
+  const TYPES = ['living', 'dining', 'bedroom', 'kitchen', 'bathroom', 'powder', 'vanity', 'balcony', 'parking', 'staircase', 'passage', 'study', 'pooja', 'utility', 'lift', 'lobby', 'pantry', 'sitting', 'washing', 'garden', 'office', 'furniture', 'other'];
+  const COLOURS = { living: '#e07a5f', dining: '#f2a65a', bedroom: '#6d8ee0', kitchen: '#e0b13c', bathroom: '#38a6c4', powder: '#5fc0b0', vanity: '#8fd0c8', balcony: '#6fae5c', parking: '#8d8d99', staircase: '#a9785a', passage: '#c9b79c', study: '#8b6fc0', pooja: '#e59a2f', utility: '#7f9a94', lift: '#c0504d', lobby: '#d08bb4', pantry: '#c7a23a', sitting: '#d9735f', washing: '#4d8fb3', garden: '#4f9a4f', office: '#5b7bd0', furniture: '#7a5236', other: '#999999' };
+  const THEMES = ['Modern', 'Semi-modern', 'Tropical', 'Geometrical', 'Floral', 'British', 'Roman', 'Moroccan', 'Rustic', 'Fluted', 'Stone', 'Marble finish'];
+  const SHADES = ['Ivory', 'Beige', 'White', 'Grey', 'Brown', 'Black', 'Terracotta', 'Green', 'Blue', 'Wood'];
+  const NOT_TILED = ['furniture', 'garden'];
 
-  function navItemAllowed(item) {
-    if (!item.owner) return true;
-    const user = (window.CasaApi && CasaApi.getCachedUser) ? CasaApi.getCachedUser() : null;
-    const role = String((user && user.role) || '').toUpperCase();
-    return role === 'OWNER' || role === 'ADMIN';
-  }
-
-  function renderNav() {
-    const nav = document.getElementById('navItems');
-    nav.innerHTML = '';
-    NAV_ITEMS.filter(navItemAllowed).forEach((item) => {
-      const btn = document.createElement('button');
-      btn.className = 'nav-item' + (item.id === 'floorplans' ? ' active' : '');
-      btn.innerHTML = '<span class="lbl">' + item.label + '</span>';
-      btn.addEventListener('click', () => { location.href = item.href; });
-      nav.appendChild(btn);
-    });
-  }
-
-  const TYPES = ['living', 'dining', 'bedroom', 'kitchen', 'bathroom', 'powder', 'vanity', 'balcony', 'parking', 'staircase', 'passage', 'study', 'pooja', 'utility', 'other'];
   const main = () => document.getElementById('mainContent');
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const on = (selector, event, fn) => main().querySelectorAll(selector).forEach((el) => el.addEventListener(event, () => fn(el)));
-  const linkFor = (token) => new URL('floor-plan-view.html?token=' + encodeURIComponent(token), location.href).href;
+  const on = (selector, event, fn) => main().querySelectorAll(selector).forEach((el) => el.addEventListener(event, (e) => fn(el, e)));
+  const rooms = () => plan.layout.floors.flatMap((f) => f.rooms);
   let plan = null;
+  let step = 'markup';
+  let facets = { brands: [], sizes: [], categories: [] };
+  let viewer = null;
   let dirty = false;
+  const ui = { floor: 0, room: null, drawing: false, surface: 'floor', filter: { search: '', brand: '', size: '', category: '' } };
+
+  const drop = () => { if (viewer) { viewer.dispose(); viewer = null; } };
+  const say = (message) => { const el = document.getElementById('note'); if (el) el.textContent = message || ''; };
 
   // ---- list and upload -------------------------------------------------
 
   async function showList(message) {
+    drop();
     plan = null;
-    main().innerHTML = '<div class="stage">' +
-      '<div class="eyebrow mono"><span class="dot"></span>ARCHITECT SERVICE</div>' +
+    main().innerHTML = '<div class="stage"><div class="eyebrow mono"><span class="dot"></span>ARCHITECT SERVICE</div>' +
       '<h1 class="page-h1 serif">Floor Plan 3D</h1>' +
-      '<p class="page-sub">Upload an architect’s floor plan. The spaces are read from it, tiles are suggested from the catalog, and you get a 3D link to share.</p>' +
-      '<form class="panel" id="uploadForm">' +
-      '<label class="field">Project title<input id="title" required maxlength="120"></label>' +
+      '<p class="page-sub">Upload a floor plan. The AI marks every space, you correct it, choose tiles (or let the AI choose) and share a walkable 3D link.</p>' +
+      '<form class="panel" id="uploadForm"><label class="field">Project title<input id="title" required maxlength="120"></label>' +
       '<label class="field">Architect or client (optional)<input id="clientName" maxlength="120"></label>' +
-      '<label class="field">Floor plan — image or PDF, up to 4 files<input id="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple required></label>' +
-      '<div class="row-actions"><button class="btn-primary mono" id="go" type="submit">READ PLAN &amp; BUILD 3D</button></div>' +
-      '<div class="err" id="formError">' + esc(message || '') + '</div></form>' +
-      '<div class="sessions-list" id="plans">Loading…</div></div>';
+      '<label class="field">Floor plan: image or PDF, up to 4 pages<input id="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple required></label>' +
+      '<div class="row-actions"><button class="btn-primary mono" id="go" type="submit">ANALYSE PLAN WITH AI</button></div>' +
+      '<div class="err" id="note">' + esc(message || '') + '</div></form><div class="sessions-list" id="plans">Loading…</div></div>';
     document.getElementById('uploadForm').addEventListener('submit', upload);
-
     try {
       const plans = await CasaApi.floorPlans.list();
       const box = document.getElementById('plans');
       if (!box) return;
-      box.innerHTML = plans.length ? plans.map((p) =>
-        '<button class="session-row" data-open="' + esc(p.id) + '"><span class="session-main"><span class="client serif">' + esc(p.title) + '</span>' +
-        '<span class="meta mono">' + esc([p.clientName, p.spaces + ' SPACES', new Date(p.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')) + '</span></span>' +
-        '<span class="status-pill mono ' + (p.published ? 'approved' : 'neutral') + '">' + (p.published ? 'SHARED' : 'DRAFT') + '</span></button>').join('')
-        : '<p class="page-sub">No floor plans yet.</p>';
+      box.innerHTML = plans.length ? plans.map((p) => '<button class="session-row" data-open="' + esc(p.id) + '"><span class="session-main"><span class="client serif">' + esc(p.title) + '</span><span class="meta mono">' + esc([p.clientName, p.spaces + ' SPACES', new Date(p.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')) + '</span></span><span class="status-pill mono ' + (p.published ? 'approved' : 'neutral') + '">' + (p.published ? 'SHARED' : 'DRAFT') + '</span></button>').join('') : '<p class="page-sub">No floor plans yet.</p>';
       on('[data-open]', 'click', (el) => open(el.dataset.open));
     } catch (err) {
       const box = document.getElementById('plans');
@@ -274,53 +92,58 @@
     }
   }
 
-  /** Phone photographs are huge; the request limit is small. */
-  async function readFile(file) {
-    let blob = file;
-    if (file.type !== 'application/pdf') {
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(bitmap.width * scale);
-      canvas.height = Math.round(bitmap.height * scale);
-      const g = canvas.getContext('2d');
-      g.fillStyle = '#fff';
-      g.fillRect(0, 0, canvas.width, canvas.height);
-      g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  /** A canvas as a JPEG part of the upload. */
+  function jpeg(canvas, name) {
+    return { name, mimeType: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.82).split(',')[1], width: canvas.width, height: canvas.height };
+  }
+
+  async function pagesOf(file) {
+    const canvas = document.createElement('canvas');
+    if (file.type === 'application/pdf') {
+      const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+      const out = [];
+      for (let n = 1; n <= Math.min(pdf.numPages, 4); n += 1) {
+        const page = await pdf.getPage(n);
+        const size = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: 2200 / Math.max(size.width, size.height) });
+        const sheet = document.createElement('canvas');
+        sheet.width = Math.round(viewport.width);
+        sheet.height = Math.round(viewport.height);
+        const g = sheet.getContext('2d');
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, sheet.width, sheet.height);
+        await page.render({ canvasContext: g, viewport }).promise;
+        out.push(jpeg(sheet, file.name + ' p' + n));
+      }
+      return out;
     }
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error('Could not read ' + file.name));
-      reader.readAsDataURL(blob);
-    });
-    return { name: file.name, mimeType: blob.type || file.type, data: String(dataUrl).split(',')[1] };
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return [jpeg(canvas, file.name)];
   }
 
   async function upload(event) {
     event.preventDefault();
     const go = document.getElementById('go');
-    const error = document.getElementById('formError');
-    error.textContent = '';
+    say('');
     go.disabled = true;
-    go.textContent = 'READING THE PLAN… THIS CAN TAKE A MINUTE';
+    go.textContent = 'AI IS READING THE PLAN… ABOUT A MINUTE';
     try {
-      const chosen = Array.from(document.getElementById('files').files);
-      if (chosen.length > 4) throw new Error('Choose at most 4 files.');
       const files = [];
-      for (const file of chosen) files.push(await readFile(file));
-      plan = await CasaApi.floorPlans.create({
-        title: document.getElementById('title').value,
-        clientName: document.getElementById('clientName').value,
-        files,
-      });
-      dirty = false;
-      showPlan();
+      for (const file of Array.from(document.getElementById('files').files)) files.push(...await pagesOf(file));
+      if (files.length > 4) throw new Error('At most 4 pages or images. Upload the floor plan pages only.');
+      plan = await CasaApi.floorPlans.create({ title: document.getElementById('title').value, clientName: document.getElementById('clientName').value, files });
+      start('markup');
     } catch (err) {
-      error.textContent = err.message || 'Could not read this plan.';
+      say(err.message || 'Could not read this plan.');
       go.disabled = false;
-      go.textContent = 'READ PLAN & BUILD 3D';
+      go.textContent = 'ANALYSE PLAN WITH AI';
     }
   }
 
@@ -328,181 +151,352 @@
     main().innerHTML = '<p class="page-sub">Loading…</p>';
     try {
       plan = await CasaApi.floorPlans.get(id);
-      dirty = false;
-      showPlan();
+      start(rooms().some((r) => r.floorTileId) ? 'tiles' : 'markup');
     } catch (err) {
       showList(err.message);
     }
   }
 
-  // ---- one plan --------------------------------------------------------
-
-  function miniPlan(floor) {
-    const maxX = Math.max(...floor.rooms.map((r) => r.x + r.w), 1);
-    const maxY = Math.max(...floor.rooms.map((r) => r.y + r.d), 1);
-    const font = Math.max(maxX, maxY) / 40;
-    return '<svg viewBox="-0.3 -0.3 ' + (maxX + 0.6) + ' ' + (maxY + 0.6) + '">' + floor.rooms.map((r) =>
-      '<rect x="' + r.x + '" y="' + r.y + '" width="' + r.w + '" height="' + r.d + '" fill="rgba(227,197,142,.25)" stroke="#8A6A3B" stroke-width="' + font / 6 + '"/>' +
-      '<text x="' + (r.x + r.w / 2) + '" y="' + (r.y + r.d / 2) + '" font-size="' + font + '" text-anchor="middle">' + esc(r.name) + '</text>').join('') + '</svg>';
+  function start(next) {
+    ui.floor = 0;
+    ui.room = null;
+    dirty = false;
+    go(next);
   }
 
-  function thumb(id) {
-    const tile = plan.tiles[id];
-    return '<img alt="' + esc(tile.name) + '" loading="lazy" src="' + CasaApi.floorPlans.tileImageUrl(plan.token, id) + '">';
+  // ---- frame -----------------------------------------------------------
+
+  async function save(extra) {
+    const saved = await CasaApi.floorPlans.update(plan.id, Object.assign({ layout: plan.layout }, extra));
+    Object.assign(plan, { published: saved.published, renders: saved.renders, requests: saved.requests });
+    // The viewer holds these two objects, so they are updated in place.
+    Object.assign(plan.tiles, saved.tiles);
+    saved.layout.floors.forEach((floor, f) => {
+      floor.rooms.forEach((room, r) => Object.assign(plan.layout.floors[f].rooms[r], room));
+    });
+    dirty = false;
   }
 
-  function picker(room, f, r, surface) {
-    const ids = [...new Set([room[surface + 'TileId'], ...room[surface + 'Options']])].filter((id) => id && plan.tiles[id]);
-    const at = 'data-f="' + f + '" data-r="' + r + '" data-surface="' + surface + '"';
-    return '<div>' + surface.toUpperCase() + ' TILE<div class="swatches">' + ids.map((id) =>
-      '<button type="button" class="pick ' + (id === room[surface + 'TileId'] ? 'on' : '') + '" ' + at + ' data-id="' + esc(id) + '" title="' + esc(plan.tiles[id].name) + '">' + thumb(id) + '</button>').join('') +
-      '<button type="button" class="more" ' + at + '>More…</button></div></div>';
+  function go(next) {
+    drop();
+    step = next;
+    const tab = (id, label) => '<button class="chip ' + (step === id ? 'selected' : '') + '" data-step="' + id + '">' + label + '</button>';
+    main().innerHTML = '<div class="stage wide"><button class="chip" id="back">← All floor plans</button><h1 class="page-h1 serif">' + esc(plan.title) + '</h1>' +
+      '<div class="chip-row">' + tab('markup', '1 · Mark-up') + tab('tiles', '2 · Tiles') + tab('ai', '2 · Let AI decide') + tab('share', '3 · 3D & share') + '</div>' +
+      (plan.layout.floors.length > 1 && step !== 'share' && step !== 'ai' ? '<div class="chip-row">' + plan.layout.floors.map((f, i) => '<button class="chip ' + (i === ui.floor ? 'selected' : '') + '" data-floor="' + i + '">' + esc(f.name) + '</button>').join('') + '</div>' : '') +
+      '<div class="err" id="note"></div><div id="step"></div></div>';
+    document.getElementById('back').addEventListener('click', () => { if (!dirty || confirm('Leave without saving your changes?')) showList(); });
+    on('[data-step]', 'click', async (el) => {
+      try { if (dirty) await save(); go(el.dataset.step); } catch (err) { say(err.message); }
+    });
+    on('[data-floor]', 'click', (el) => { ui.floor = Number(el.dataset.floor); ui.room = null; go(step); });
+    ({ markup, tiles: tilesStep, ai: aiStep, share })[step]();
   }
 
-  function showPlan(message) {
-    const scroll = main().scrollTop;
-    const drawings = plan.files.map((file) => {
-      const src = 'data:' + esc(file.mimeType) + ';base64,' + file.data;
-      return file.mimeType === 'application/pdf' ? '<embed type="application/pdf" src="' + src + '">' : '<img alt="Uploaded drawing" src="' + src + '">';
-    }).join('');
+  // ---- 1. mark-up --------------------------------------------------------
 
-    const floors = plan.layout.floors.map((floor, f) =>
-      '<div class="panel"><h2 class="serif" style="margin:0">' + esc(floor.name) + '</h2>' +
-      '<div class="drawing" style="margin-top:12px">' + miniPlan(floor) + '</div>' +
-      floor.rooms.map((room, r) => {
-        const at = 'data-f="' + f + '" data-r="' + r + '"';
-        const field = (key, label) => label + ' <input type="number" step="0.1" min="0" ' + at + ' data-key="' + key + '" value="' + room[key] + '">';
-        return '<div class="space"><div class="dims">' +
-          '<input ' + at + ' data-key="name" value="' + esc(room.name) + '">' +
-          '<select ' + at + ' data-key="type">' + TYPES.map((t) => '<option' + (t === room.type ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
-          field('x', 'Left') + field('y', 'Top') + field('w', 'Width') + field('d', 'Depth') + ' metres' +
-          '<button type="button" class="chip remove" ' + at + '>Remove</button></div>' +
-          '<div class="surfaces">' + picker(room, f, r, 'floor') + (['balcony', 'parking'].includes(room.type) ? '' : picker(room, f, r, 'wall')) + '</div></div>';
-      }).join('') +
-      '<div class="row-actions"><button type="button" class="btn-secondary mono add" data-f="' + f + '">ADD SPACE</button></div></div>').join('');
+  function markup() {
+    const floor = plan.layout.floors[ui.floor];
+    const file = plan.files[floor.page];
+    const asks = floor.rooms.filter((r) => r.question);
+    document.getElementById('step').innerHTML =
+      '<p class="page-sub">The AI has marked each space. Drag a mark to move it, pull its corner to resize, or add your own. ' + (asks.length ? '<b>' + asks.length + ' space(s) need your answer (marked ?).</b>' : '') + '</p>' +
+      '<div class="markup"><div class="sheet-wrap"><div class="sheet" id="sheet"><img alt="Floor plan" draggable="false" src="data:' + esc(file.mimeType) + ';base64,' + file.data + '"></div></div>' +
+      '<div class="side" id="side"></div></div>' +
+      '<div class="row-actions"><button class="btn-secondary mono" id="addMark">+ ADD A MARK</button><button class="btn-primary mono" data-next="tiles">SUBMIT: WE CHOOSE TILES</button><button class="btn-primary mono" data-next="ai">SUBMIT: AI DECIDES</button></div>';
+    drawMarks();
+    drawSide();
+    document.getElementById('addMark').addEventListener('click', (e) => {
+      ui.drawing = !ui.drawing;
+      e.target.textContent = ui.drawing ? 'DRAG ON THE PLAN…' : '+ ADD A MARK';
+    });
+    on('[data-next]', 'click', async (el) => { try { await save(); go(el.dataset.next); } catch (err) { say(err.message); } });
+    document.getElementById('sheet').addEventListener('pointerdown', pointer);
+  }
 
-    const link = linkFor(plan.token);
-    main().innerHTML = '<div class="stage">' +
-      '<button class="chip" id="back">← All floor plans</button>' +
-      '<h1 class="page-h1 serif">' + esc(plan.title) + '</h1>' +
-      '<p class="page-sub">Check each space against the drawing and correct any size before sharing.</p>' +
-      '<div class="row-actions">' +
-      '<button class="btn-primary mono" id="save">SAVE CHANGES</button>' +
-      '<button class="btn-secondary mono" id="preview">PREVIEW 3D</button>' +
-      '<button class="btn-secondary mono" id="publish">' + (plan.published ? 'STOP SHARING' : 'CREATE SHARE LINK') + '</button>' +
-      '<button class="btn-secondary mono" id="delete">DELETE</button></div>' +
-      (plan.published ? '<div class="row-actions"><input readonly id="link" style="flex:1;min-width:220px" value="' + esc(link) + '"><button class="btn-secondary mono" id="copy">COPY LINK</button></div>' : '') +
-      '<div class="err" id="planError">' + esc(message || '') + '</div>' +
-      '<div class="panel"><div class="drawing">' + drawings + '</div></div>' + floors + '</div>';
-    main().scrollTop = scroll;
+  function drawMarks() {
+    const sheet = document.getElementById('sheet');
+    sheet.querySelectorAll('.mark').forEach((el) => el.remove());
+    plan.layout.floors[ui.floor].rooms.forEach((room) => {
+      if (!room.box) return;
+      const el = document.createElement('div');
+      el.className = 'mark' + (room.id === ui.room ? ' on' : '');
+      el.dataset.id = room.id;
+      Object.assign(el.style, { left: room.box.x * 100 + '%', top: room.box.y * 100 + '%', width: room.box.w * 100 + '%', height: room.box.h * 100 + '%', background: room.color + '55', borderColor: room.color });
+      el.innerHTML = '<span style="background:' + room.color + '">' + (room.question ? '? ' : '') + esc(room.name) + '</span><i></i>';
+      sheet.appendChild(el);
+    });
+  }
 
-    const roomOf = (el) => plan.layout.floors[el.dataset.f].rooms[el.dataset.r];
-    on('[data-key]', 'change', (el) => {
-      const key = el.dataset.key;
-      roomOf(el)[key] = ['x', 'y', 'w', 'd'].includes(key) ? Number(el.value) : el.value;
+  function pointer(e) {
+    const sheet = document.getElementById('sheet');
+    const rect = sheet.getBoundingClientRect();
+    const point = (ev) => [Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)), Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height))];
+    const floor = plan.layout.floors[ui.floor];
+    const from = point(e);
+    let room;
+    let box;
+    const resize = e.target.tagName === 'I';
+    if (ui.drawing) {
+      room = { id: 'm' + Date.now(), name: 'New mark', type: 'other', color: COLOURS.other, question: '', box: { x: from[0], y: from[1], w: 0.02, h: 0.02 }, x: 0, y: 0, w: 2, d: 2, doors: [], windows: [], floorTileId: null, wallTileId: null, floorOptions: [], wallOptions: [] };
+      floor.rooms.push(room);
+      box = { ...room.box };
+    } else {
+      const mark = e.target.closest('.mark');
+      if (!mark) return;
+      room = floor.rooms.find((r) => r.id === mark.dataset.id);
+      box = { ...room.box };
+    }
+    e.preventDefault();
+    ui.room = room.id;
+    drawMarks();
+    const move = (ev) => {
+      const at = point(ev);
+      if (ui.drawing) room.box = { x: Math.min(from[0], at[0]), y: Math.min(from[1], at[1]), w: Math.max(0.01, Math.abs(at[0] - from[0])), h: Math.max(0.01, Math.abs(at[1] - from[1])) };
+      else if (resize) room.box = { x: box.x, y: box.y, w: Math.max(0.01, Math.min(1 - box.x, box.w + at[0] - from[0])), h: Math.max(0.01, Math.min(1 - box.y, box.h + at[1] - from[1])) };
+      else room.box = { ...box, x: Math.max(0, Math.min(1 - box.w, box.x + at[0] - from[0])), y: Math.max(0, Math.min(1 - box.h, box.y + at[1] - from[1])) };
+      if (ui.drawing || at[0] !== from[0] || at[1] !== from[1]) { dirty = true; measure(floor, room); }
+      drawMarks();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (ui.drawing) { ui.drawing = false; document.getElementById('addMark').textContent = '+ ADD A MARK'; dirty = true; measure(floor, room); }
+      drawSide();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  const round = (n) => Math.round(n * 100) / 100;
+  function measure(floor, room) {
+    if (!floor.scale || !room.box) return;
+    room.x = round(room.box.x * floor.scale);
+    room.y = round((room.box.y / floor.aspect) * floor.scale);
+    room.w = round(room.box.w * floor.scale);
+    room.d = round((room.box.h / floor.aspect) * floor.scale);
+  }
+
+  function drawSide() {
+    const floor = plan.layout.floors[ui.floor];
+    const room = floor.rooms.find((r) => r.id === ui.room);
+    const side = document.getElementById('side');
+    const list = floor.rooms.slice().sort((a, b) => (b.question ? 1 : 0) - (a.question ? 1 : 0))
+      .map((r) => '<button class="legend ' + (r.id === ui.room ? 'on' : '') + '" data-pick="' + esc(r.id) + '"><i style="background:' + r.color + '"></i>' + (r.question ? '? ' : '') + esc(r.name) + '<small>' + r.w + ' × ' + r.d + ' m</small></button>').join('');
+    side.innerHTML = (room ? '<div class="edit">' +
+      (room.question ? '<p class="ask"><b>AI asks:</b> ' + esc(room.question) + '</p>' : '') +
+      '<label class="field">Name<input data-edit="name" value="' + esc(room.name) + '"></label>' +
+      '<label class="field">What is it<select data-edit="type">' + TYPES.map((t) => '<option' + (t === room.type ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+      '<label class="field">Colour<input type="color" data-edit="color" value="' + room.color + '"></label>' +
+      '<label class="field">Real width (m): corrects the scale of the whole floor<input type="number" step="0.05" min="0.2" data-edit="w" value="' + room.w + '"></label>' +
+      '<div class="row-actions">' + (room.question ? '<button class="chip" id="resolve">Answered ✓</button>' : '') + '<button class="chip" id="removeMark">Delete mark</button></div></div>' : '') +
+      '<div class="legend-list">' + list + '</div>';
+    side.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => { ui.room = b.dataset.pick; drawMarks(); drawSide(); }));
+    side.querySelectorAll('[data-edit]').forEach((input) => input.addEventListener('change', () => {
+      const key = input.dataset.edit;
+      if (key === 'w') {
+        const value = Number(input.value);
+        if (value > 0 && room.box) { floor.scale = value / room.box.w; floor.rooms.forEach((r) => measure(floor, r)); }
+        else if (value > 0) room.w = value;
+      } else {
+        room[key] = input.value;
+        if (key === 'type') { room.color = COLOURS[input.value]; room.question = ''; }
+      }
       dirty = true;
-      showPlan();
-    });
-    on('.pick', 'click', (el) => { roomOf(el)[el.dataset.surface + 'TileId'] = el.dataset.id; dirty = true; showPlan(); });
-    on('.more', 'click', (el) => chooseTile(roomOf(el), el.dataset.surface));
-    on('.remove', 'click', (el) => { plan.layout.floors[el.dataset.f].rooms.splice(Number(el.dataset.r), 1); dirty = true; showPlan(); });
-    on('.add', 'click', (el) => {
-      plan.layout.floors[el.dataset.f].rooms.push({ id: 'new-' + Date.now(), name: 'New space', type: 'other', x: 0, y: 0, w: 3, d: 3, doors: [], windows: [], floorTileId: null, wallTileId: null, floorOptions: [], wallOptions: [] });
-      dirty = true;
-      showPlan();
-    });
+      drawMarks();
+      drawSide();
+    }));
+    const resolve = document.getElementById('resolve');
+    if (resolve) resolve.addEventListener('click', () => { room.question = ''; dirty = true; drawMarks(); drawSide(); });
+    const remove = document.getElementById('removeMark');
+    if (remove) remove.addEventListener('click', () => { floor.rooms.splice(floor.rooms.indexOf(room), 1); ui.room = null; dirty = true; drawMarks(); drawSide(); });
+  }
 
-    document.getElementById('back').addEventListener('click', () => {
-      if (!dirty || confirm('Leave without saving your changes?')) showList();
+  // ---- 2a. we choose the tiles -------------------------------------------
+
+  function tilesStep() {
+    const floor = plan.layout.floors[ui.floor];
+    if (!floor.rooms.some((r) => r.id === ui.room)) ui.room = (floor.rooms.find((r) => !NOT_TILED.includes(r.type)) || floor.rooms[0]).id;
+    document.getElementById('step').innerHTML = '<p class="page-sub">Animated 2D: drag to rotate 360°, scroll to zoom, click a space, then pick its tiles.</p>' +
+      '<div class="markup"><div class="stage3d" id="stage3d"><button class="chip spin" id="spin">Rotate 360°</button></div><div class="side" id="side"></div></div>' +
+      '<div class="row-actions"><button class="btn-primary mono" id="render3d">NEXT: 3D &amp; SHARE LINK</button></div>';
+    viewer = createViewer(document.getElementById('stage3d'), { layout: plan.layout, tiles: plan.tiles, textureUrl: (id) => CasaApi.floorPlans.tileImageUrl(plan.token, id) });
+    viewer.setMode('top');
+    viewer.showFloor(ui.floor);
+    viewer.onPick((id) => { ui.room = id; tileSide(); });
+    let spinning = false;
+    document.getElementById('spin').addEventListener('click', (e) => { spinning = !spinning; viewer.setAutoRotate(spinning); e.target.classList.toggle('selected', spinning); });
+    document.getElementById('render3d').addEventListener('click', () => go('share'));
+    tileSide();
+  }
+
+  const option = (value, label, chosen) => '<option value="' + esc(value) + '"' + (value === chosen ? ' selected' : '') + '>' + esc(label) + '</option>';
+
+  function tileSide() {
+    const floor = plan.layout.floors[ui.floor];
+    const room = floor.rooms.find((r) => r.id === ui.room) || floor.rooms[0];
+    const current = plan.tiles[room[ui.surface + 'TileId']];
+    const f = ui.filter;
+    document.getElementById('side').innerHTML =
+      '<label class="field">Space<select id="roomSel">' + floor.rooms.map((r) => option(r.id, r.name, room.id)).join('') + '</select></label>' +
+      '<div class="chip-row"><button class="chip ' + (ui.surface === 'floor' ? 'selected' : '') + '" data-surface="floor">Floor</button><button class="chip ' + (ui.surface === 'wall' ? 'selected' : '') + '" data-surface="wall">Walls</button></div>' +
+      '<p class="picked">' + (current ? esc([current.name, current.size, current.brand].filter(Boolean).join(' · ')) : 'No tile chosen yet') + '</p>' +
+      '<div class="lay"><label>Spacer<select data-lay="spacer">' + [0, 1, 2, 3, 4, 5, 8, 10].map((n) => '<option' + (n === room.spacer ? ' selected' : '') + ' value="' + n + '">' + (n ? n + ' mm' : 'none') + '</option>').join('') + '</select></label>' +
+      '<label>Joint colour<input type="color" data-lay="grout" value="' + (room.grout || '#b9b0a2') + '"></label>' +
+      '<label>Laying<select data-lay="pattern">' + ['straight', 'brick', 'diagonal'].map((p) => option(p, p, room.pattern)).join('') + '</select></label></div>' +
+      '<label class="tick"><input type="checkbox" id="same"> Apply to every ' + esc(room.type) + '</label>' +
+      '<input id="q" placeholder="Search name, code, colour, collection" value="' + esc(f.search) + '">' +
+      '<div class="filters"><select data-filter="brand">' + option('', 'All companies', f.brand) + facets.brands.map((v) => option(v, v, f.brand)).join('') + '</select>' +
+      '<select data-filter="size">' + option('', 'All sizes', f.size) + facets.sizes.map((v) => option(v, v, f.size)).join('') + '</select>' +
+      '<select data-filter="category">' + option('', 'All categories', f.category) + facets.categories.map((v) => option(v, v.replace(/_/g, ' ').toLowerCase(), f.category)).join('') + '</select></div>' +
+      '<div class="swatches" id="results">Searching…</div>';
+    const side = document.getElementById('side');
+    const targets = () => (document.getElementById('same').checked ? rooms().filter((r) => r.type === room.type) : [room]);
+    const applied = async () => {
+      try { await save(); if (viewer) viewer.refresh(); } catch (err) { say(err.message); }
+    };
+    side.querySelector('#roomSel').addEventListener('change', (e) => { ui.room = e.target.value; tileSide(); });
+    side.querySelectorAll('[data-surface]').forEach((b) => b.addEventListener('click', () => { ui.surface = b.dataset.surface; tileSide(); }));
+    side.querySelectorAll('[data-lay]').forEach((input) => input.addEventListener('change', () => {
+      const key = input.dataset.lay;
+      targets().forEach((r) => { r[key] = key === 'spacer' ? Number(input.value) : input.value; });
+      applied();
+    }));
+    let latest = 0;
+    let timer = null;
+    const search = async () => {
+      const mine = ++latest;
+      const box = side.querySelector('#results');
+      try {
+        const found = await CasaApi.floorPlans.searchTiles(ui.filter);
+        if (mine !== latest || !box.isConnected) return;
+        box.innerHTML = found.length ? '' : '<p class="page-sub">No tiles match.</p>';
+        found.forEach((tile) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.title = [tile.name, tile.size, tile.brand, tile.productCode].filter(Boolean).join(' · ');
+          b.className = tile.id === room[ui.surface + 'TileId'] ? 'on' : '';
+          b.innerHTML = '<img alt="' + esc(tile.name) + '" loading="lazy" src="' + esc(CasaApi.resolveBackendImageUrl(tile.imageUrl)) + '">';
+          b.addEventListener('click', async () => {
+            plan.tiles[tile.id] = tile;
+            targets().forEach((r) => {
+              r[ui.surface + 'TileId'] = tile.id;
+              r[ui.surface + 'Options'] = [tile.id, ...r[ui.surface + 'Options'].filter((id) => id !== tile.id)].slice(0, 4);
+            });
+            await applied();
+            tileSide();
+          });
+          box.appendChild(b);
+        });
+      } catch (err) {
+        if (box.isConnected) box.innerHTML = '<p class="err">' + esc(err.message) + '</p>';
+      }
+    };
+    side.querySelector('#q').addEventListener('input', (e) => { ui.filter.search = e.target.value; clearTimeout(timer); timer = setTimeout(search, 300); });
+    side.querySelectorAll('[data-filter]').forEach((s) => s.addEventListener('change', () => { ui.filter[s.dataset.filter] = s.value; search(); }));
+    search();
+  }
+
+  // ---- 2b. questions, then the AI chooses --------------------------------
+
+  function aiStep() {
+    const list = rooms().filter((r) => !NOT_TILED.includes(r.type));
+    list.forEach((r) => { r.brief = r.brief || { themes: [], colours: [], size: '', note: '', match: false }; });
+    const chips = (room, key, values) => values.map((v) => '<button type="button" class="chip ' + (room.brief[key].includes(v) ? 'selected' : '') + '" data-room="' + esc(room.id) + '" data-key="' + key + '" data-value="' + esc(v) + '">' + v + '</button>').join('');
+    document.getElementById('step').innerHTML = '<p class="page-sub">Answer for each space (up to 3 themes and 3 colours), or tick “match the rest”. Then the AI lays the tiles.</p>' +
+      list.map((room) => '<div class="panel"><h3 class="serif"><i class="dotc" style="background:' + room.color + '"></i>' + esc(room.name) + '</h3>' +
+        '<label class="tick"><input type="checkbox" data-match="' + esc(room.id) + '"' + (room.brief.match ? ' checked' : '') + '> Match with the rest of the theme</label>' +
+        '<p class="mono q">THEME</p><div class="chip-row">' + chips(room, 'themes', THEMES) + '</div>' +
+        '<p class="mono q">COLOURS</p><div class="chip-row">' + chips(room, 'colours', SHADES) + '</div>' +
+        '<div class="lay"><label>Tile size<select data-size="' + esc(room.id) + '">' + option('', 'Any', room.brief.size) + facets.sizes.map((v) => option(v, v, room.brief.size)).join('') + '</select></label>' +
+        '<label class="grow">Anything else<input data-note="' + esc(room.id) + '" maxlength="500" value="' + esc(room.brief.note) + '"></label></div></div>').join('') +
+      '<div class="row-actions"><button class="btn-primary mono" id="decide">LET THE AI LAY THE TILES</button></div>';
+    const find = (id) => list.find((r) => r.id === id);
+    on('[data-key]', 'click', (el) => {
+      const chosen = find(el.dataset.room).brief[el.dataset.key];
+      const at = chosen.indexOf(el.dataset.value);
+      if (at >= 0) chosen.splice(at, 1);
+      else if (chosen.length < 3) chosen.push(el.dataset.value);
+      el.classList.toggle('selected', chosen.includes(el.dataset.value));
+      dirty = true;
     });
-    document.getElementById('save').addEventListener('click', () => save({}));
-    document.getElementById('preview').addEventListener('click', async () => {
-      // Opened before the await, or the browser blocks it as a pop-up.
-      const tab = window.open('', '_blank');
-      const saved = !dirty || await save({});
-      if (tab && saved) tab.location.href = 'floor-plan-view.html?id=' + encodeURIComponent(plan.id);
-      else if (tab) tab.close();
+    on('[data-match]', 'change', (el) => { find(el.dataset.match).brief.match = el.checked; dirty = true; });
+    on('[data-size]', 'change', (el) => { find(el.dataset.size).brief.size = el.value; dirty = true; });
+    on('[data-note]', 'change', (el) => { find(el.dataset.note).brief.note = el.value; dirty = true; });
+    document.getElementById('decide').addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = 'AI IS CHOOSING TILES…';
+      try {
+        await save();
+        plan = await CasaApi.floorPlans.aiTiles(plan.id);
+        ui.room = null;
+        go('tiles');
+      } catch (err) {
+        say(err.message);
+        e.target.disabled = false;
+        e.target.textContent = 'LET THE AI LAY THE TILES';
+      }
     });
-    document.getElementById('publish').addEventListener('click', () => save({ published: !plan.published }));
+  }
+
+  // ---- 3. 3D, photo renders, share link ----------------------------------
+
+  function share(message) {
+    const link = new URL('floor-plan-view.html?token=' + encodeURIComponent(plan.token), location.href).href;
+    const list = rooms().filter((r) => !NOT_TILED.includes(r.type));
+    const renderOf = (id) => plan.renders.find((r) => r.roomId === id);
+    document.getElementById('step').innerHTML = '<div class="row-actions"><button class="btn-primary mono" id="preview">RENDER THE 3D (PREVIEW)</button>' +
+      '<button class="btn-secondary mono" id="publish">' + (plan.published ? 'STOP SHARING' : 'CREATE SHARE LINK') + '</button><button class="btn-secondary mono" id="delete">DELETE PLAN</button></div>' +
+      (plan.published ? '<div class="row-actions"><input readonly id="link" class="grow" value="' + esc(link) + '"><button class="btn-secondary mono" id="copy">COPY LINK</button></div>' : '') +
+      '<div class="panel"><h3 class="serif">AI photo renders</h3><p class="page-sub">A photoreal picture of a space, made from its 3D view and its tiles. Each one is a paid AI call, listed under AI Control. It appears on the share link.</p><div class="renders">' +
+      list.map((r) => {
+        const render = renderOf(r.id);
+        return '<figure>' + (render ? '<a href="' + CasaApi.floorPlans.renderUrl(plan.token, render.id) + '" target="_blank" rel="noopener"><img alt="' + esc(r.name) + '" src="' + CasaApi.floorPlans.renderUrl(plan.token, render.id) + '"></a>' : '<div class="blank">No photo yet</div>') +
+          '<figcaption>' + esc(r.name) + '<button class="chip" data-photo="' + esc(r.id) + '">' + (render ? 'Render again' : 'Render photo') + '</button></figcaption></figure>';
+      }).join('') + '</div></div>' +
+      '<div class="panel"><h3 class="serif">Changes asked from the link</h3>' + (plan.requests.length ? plan.requests.map((q) => '<label class="tick request"><input type="checkbox" data-done="' + esc(q.id) + '"' + (q.done ? ' checked' : '') + '><span><b>' + esc(q.roomName || 'Whole plan') + '</b> ' + esc(q.message) + '<small>' + esc([q.name, new Date(q.createdAt).toLocaleString()].filter(Boolean).join(' · ')) + '</small></span></label>').join('') : '<p class="page-sub">None yet.</p>') + '</div>' +
+      '<div id="hidden3d" class="offstage"></div>';
+    say(message);
+    document.getElementById('preview').addEventListener('click', () => window.open('floor-plan-view.html?id=' + encodeURIComponent(plan.id), '_blank'));
+    document.getElementById('publish').addEventListener('click', async () => {
+      try { await save({ published: !plan.published }); go('share'); } catch (err) { say(err.message); }
+    });
     document.getElementById('delete').addEventListener('click', async () => {
       if (!confirm('Delete this floor plan? Its share link will stop working.')) return;
-      try { await CasaApi.floorPlans.remove(plan.id); showList(); } catch (err) { showPlan(err.message); }
+      try { await CasaApi.floorPlans.remove(plan.id); showList(); } catch (err) { say(err.message); }
     });
     const copy = document.getElementById('copy');
     if (copy) copy.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(link); copy.textContent = 'COPIED'; } catch (err) { document.getElementById('link').select(); }
     });
-  }
-
-  async function save(extra) {
-    try {
-      plan = await CasaApi.floorPlans.update(plan.id, Object.assign({ layout: plan.layout }, extra));
-      dirty = false;
-      showPlan();
-      return true;
-    } catch (err) {
-      showPlan(err.message);
-      return false;
-    }
-  }
-
-  function chooseTile(room, surface) {
-    const host = document.getElementById('modalHost');
-    host.innerHTML = '<div class="overlay"><div class="modal"><input id="tileSearch" placeholder="Search name, code or brand" style="width:100%"><div class="swatches" id="tileResults"></div><div class="row-actions"><button class="btn-secondary mono" id="closeModal">CLOSE</button></div></div></div>';
-    const close = () => { host.innerHTML = ''; };
-    document.getElementById('closeModal').addEventListener('click', close);
-    let timer = null;
-    let latest = 0;
-    async function search(q) {
-      const mine = ++latest;
-      const results = document.getElementById('tileResults');
+    on('[data-done]', 'change', async (el) => { try { await CasaApi.floorPlans.setRequest(plan.id, el.dataset.done, el.checked); } catch (err) { say(err.message); } });
+    on('[data-photo]', 'click', async (el) => {
+      on('[data-photo]', 'click', () => {});
+      main().querySelectorAll('[data-photo]').forEach((b) => { b.disabled = true; });
+      el.textContent = 'Rendering… up to a minute';
       try {
-        const tiles = await CasaApi.floorPlans.searchTiles(q);
-        if (mine !== latest || !results) return;
-        results.innerHTML = tiles.length ? '' : '<p class="page-sub">No tiles found.</p>';
-        tiles.forEach((tile) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.title = [tile.name, tile.size, tile.brand].filter(Boolean).join(' · ');
-          b.innerHTML = '<img alt="' + esc(tile.name) + '" loading="lazy" src="' + esc(CasaApi.resolveBackendImageUrl(tile.imageUrl)) + '">';
-          b.addEventListener('click', () => {
-            plan.tiles[tile.id] = tile;
-            room[surface + 'TileId'] = tile.id;
-            const options = room[surface + 'Options'];
-            if (!options.includes(tile.id)) options.unshift(tile.id);
-            close();
-            // Saved at once: the picture is served only for tiles the plan holds.
-            save({});
-          });
-          results.appendChild(b);
-        });
+        const id = el.dataset.photo;
+        const floor = plan.layout.floors.findIndex((f) => f.rooms.some((r) => r.id === id));
+        drop();
+        viewer = createViewer(document.getElementById('hidden3d'), { layout: plan.layout, tiles: plan.tiles, textureUrl: (t) => CasaApi.floorPlans.tileImageUrl(plan.token, t) });
+        viewer.showFloor(floor);
+        const snapshot = await viewer.snapshotRoom(id);
+        drop();
+        const saved = await CasaApi.floorPlans.render(plan.id, id, snapshot);
+        plan.renders = saved.renders;
+        go('share');
       } catch (err) {
-        if (results) results.innerHTML = '<p class="err">' + esc(err.message) + '</p>';
+        go('share');
+        say(err.message);
       }
-    }
-    document.getElementById('tileSearch').addEventListener('input', (e) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => search(e.target.value), 300);
     });
-    search('');
   }
 
-  async function init() {
-    const user = await CasaApi.requireAuth();
-    document.getElementById('profileInitials').textContent = CasaApi.initials(user.name);
-    document.getElementById('profileName').textContent = user.name || user.email;
-    document.getElementById('profileRole').textContent = (user.role || '').toUpperCase();
-    renderNav();
-    document.getElementById('logoutBtn').addEventListener('click', async () => {
-      await CasaApi.auth.logout();
-      location.href = 'login.html';
-    });
-    showList();
-  }
-
-  init();
-})();
+  await Studio.boot('floorplans');
+  CasaApi.floorPlans.facets().then((f) => { facets = f; }).catch(() => {});
+  showList();
 </script>
+
 <script src="assets/sidebar.js" defer></script>
 </body>
 </html>

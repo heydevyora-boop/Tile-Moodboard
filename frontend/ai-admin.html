@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Control · De’vyora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/studio.css">
+<link rel="stylesheet" href="assets/sidebar.css">
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <a class="brand-row" href="home.html" aria-label="De’vyora home"><img class="brand-mark" src="img/devyora-mark.webp" alt="" width="30" height="30" decoding="async"><div class="brand name serif">DE’VYORA</div></a>
+      <div class="brand tag mono">STUDIO &amp; SHOWROOM</div>
+    </div>
+    <div class="nav">
+      <div class="nav-label mono">WORKSPACE</div>
+      <nav class="nav-items" id="navItems"></nav>
+    </div>
+    <div class="profile-wrap">
+      <div class="profile">
+        <div class="avatar-circle serif" id="profileInitials">··</div>
+        <div style="min-width:0; display:flex; flex-direction:column; gap:2px">
+          <span class="name" id="profileName">—</span>
+          <span class="role mono" id="profileRole">—</span>
+        </div>
+      </div>
+      <button class="logout-btn mono" id="logoutBtn">SIGN OUT</button>
+    </div>
+  </aside>
+
+  <main class="main" id="mainContent"></main>
+</div>
+
+<div id="modalHost"></div>
+
+<script src="assets/api-client.js"></script>
+<script src="assets/studio-shell.js"></script>
+<script type="module">
+  const { esc } = Studio;
+  const main = document.getElementById('mainContent');
+  const AREAS = [
+    ['floorplan.analyse', 'Reading a floor plan'], ['floorplan.select', 'Choosing tiles (general)'], ['floorplan.render', 'Photo render'],
+    ...['bathroom', 'powder', 'vanity', 'living', 'sitting', 'bedroom', 'kitchen', 'pantry', 'dining', 'lobby', 'passage', 'balcony', 'washing', 'parking', 'study', 'office', 'pooja', 'utility', 'staircase', 'lift', 'other'].map((t) => ['floorplan.room.' + t, 'Tiles for: ' + t]),
+  ];
+  let tab = 'usage';
+  let days = 30;
+  let area = AREAS[0][0];
+
+  const say = (message) => { const el = document.getElementById('note'); if (el) el.textContent = message || ''; };
+  const money = (n) => '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 });
+
+  function frame() {
+    main.innerHTML = '<div class="stage wide"><div class="eyebrow mono"><span class="dot"></span>ADMIN</div><h1 class="page-h1 serif">AI Control</h1>' +
+      '<div class="chip-row"><button class="chip ' + (tab === 'usage' ? 'selected' : '') + '" data-tab="usage">AI usage &amp; cost</button><button class="chip ' + (tab === 'prompts' ? 'selected' : '') + '" data-tab="prompts">Floor Plan → 3D instructions</button></div>' +
+      '<div class="err" id="note"></div><div id="body"><p class="page-sub">Loading…</p></div></div>';
+    main.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; frame(); }));
+    (tab === 'usage' ? usage() : prompts()).catch((err) => { document.getElementById('body').innerHTML = ''; say(err.message); });
+  }
+
+  async function usage() {
+    const data = await CasaApi.aiAdmin.usage(days);
+    const row = (cells) => '<tr>' + cells.map((c) => '<td>' + c + '</td>').join('') + '</tr>';
+    document.getElementById('body').innerHTML =
+      '<div class="chip-row">' + [1, 7, 30, 365].map((d) => '<button class="chip ' + (d === days ? 'selected' : '') + '" data-days="' + d + '">' + (d === 1 ? 'Today (24h)' : d + ' days') + '</button>').join('') + '</div>' +
+      '<div class="panel total"><span class="serif">' + money(data.totalInr) + '</span><small>' + data.calls + ' AI calls · estimated from token counts and the rates below. Your Google bill is the exact figure.</small></div>' +
+      '<div class="panel"><h3 class="serif">By work</h3><table><tr><th>Used for</th><th>Calls</th><th>Cost</th></tr>' + (data.byFeature.map((f) => row([esc(f.feature), f.calls, money(f.costInr)])).join('') || row(['No AI calls recorded yet', '', ''])) + '</table></div>' +
+      '<div class="panel"><h3 class="serif">Latest calls</h3><table><tr><th>When</th><th>Used for</th><th>Detail</th><th>Model</th><th>Tokens in / out</th><th>By</th><th>Cost</th></tr>' +
+      data.recent.map((r) => row([esc(new Date(r.createdAt).toLocaleString()), esc(r.feature), esc(r.detail || ''), esc(r.model), r.estimated ? 'estimate' : r.inputTokens + ' / ' + r.outputTokens + (r.images ? ' + ' + r.images + ' img' : ''), esc(r.user || ''), money(r.costInr)])).join('') + '</table></div>' +
+      '<div class="panel"><h3 class="serif">Rates (USD per million tokens / per picture)</h3><label class="field">₹ per USD<input type="number" step="0.01" id="usdInr" value="' + data.rates.usdInr + '"></label><table><tr><th>Model name contains</th><th>Input</th><th>Output</th><th>Picture</th></tr>' +
+      Object.entries(data.rates.models).map(([name, rate]) => row([esc(name)].concat(['input', 'output', 'image'].map((k) => '<input type="number" step="0.001" min="0" data-model="' + esc(name) + '" data-k="' + k + '" value="' + rate[k] + '">')))).join('') +
+      '</table><div class="row-actions"><button class="btn-secondary mono" id="saveRates">SAVE RATES</button></div></div>';
+    main.querySelectorAll('[data-days]').forEach((b) => b.addEventListener('click', () => { days = Number(b.dataset.days); frame(); }));
+    document.getElementById('saveRates').addEventListener('click', async () => {
+      data.rates.usdInr = Number(document.getElementById('usdInr').value);
+      main.querySelectorAll('[data-model]').forEach((i) => { data.rates.models[i.dataset.model][i.dataset.k] = Number(i.value); });
+      try { await CasaApi.aiAdmin.saveRates(data.rates); say('Saved. New calls are priced with these rates.'); } catch (err) { say(err.message); }
+    });
+  }
+
+  const base64 = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('Could not read the file'));
+    reader.readAsDataURL(blob);
+  });
+
+  async function prompts() {
+    const data = await CasaApi.aiAdmin.instructions();
+    const text = (data.texts.find((t) => t.key === area) || {}).text || '';
+    const refs = data.references.filter((r) => r.key === area);
+    const has = (key) => data.texts.some((t) => t.key === key && t.text.trim()) || data.references.some((r) => r.key === key);
+    document.getElementById('body').innerHTML =
+      '<div class="panel"><label class="field">Which step or room<select id="area">' + AREAS.map(([key, label]) => '<option value="' + key + '"' + (key === area ? ' selected' : '') + '>' + (has(key) ? '● ' : '') + label + '</option>').join('') + '</select></label>' +
+      '<label class="field full">System instruction<textarea id="text" rows="10" maxlength="8000" placeholder="e.g. Bathroom floors must be matte, 600x600. Feature wall behind the basin in a fluted tile…">' + esc(text) + '</textarea></label>' +
+      '<div class="row-actions"><button class="btn-primary mono" id="saveText">SAVE INSTRUCTION</button></div></div>' +
+      '<div class="panel"><h3 class="serif">Reference images and videos</h3><p class="page-sub">JPG, PNG, WEBP, MP4, MOV or WEBM, up to 15 MB each. The AI reads each once and writes a note you can edit; the note guides later work. Photo renders also see the latest 2 images.</p>' +
+      '<input type="file" id="files" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm">' +
+      refs.map((r) => '<div class="ref"><b>' + esc(r.name) + '</b> <small>' + (r.size / 1048576).toFixed(1) + ' MB' + (r.ready ? '' : ' · upload not finished') + '</small><textarea rows="3" maxlength="1500" data-notes="' + esc(r.id) + '">' + esc(r.notes || '') + '</textarea><div class="row-actions"><button class="chip" data-reread="' + esc(r.id) + '">Read again</button><button class="chip" data-remove="' + esc(r.id) + '">Delete</button></div></div>').join('') + '</div>';
+    const act = (selector, event, fn) => main.querySelectorAll(selector).forEach((el) => el.addEventListener(event, async () => {
+      try { await fn(el); } catch (err) { say(err.message); }
+    }));
+    act('#area', 'change', (el) => { area = el.value; frame(); });
+    act('#saveText', 'click', async () => { await CasaApi.aiAdmin.saveInstruction(area, document.getElementById('text').value); say('Saved. The next AI run uses it.'); });
+    act('[data-notes]', 'change', async (el) => { await CasaApi.aiAdmin.saveNotes(el.dataset.notes, el.value); say('Note saved.'); });
+    act('[data-reread]', 'click', async (el) => { say('Reading…'); await CasaApi.aiAdmin.readReference(el.dataset.reread); frame(); });
+    act('[data-remove]', 'click', async (el) => { if (confirm('Delete this reference?')) { await CasaApi.aiAdmin.removeReference(el.dataset.remove); frame(); } });
+    act('#files', 'change', async (el) => {
+      const PART = 3 * 1024 * 1024;
+      for (const file of Array.from(el.files)) {
+        say('Uploading ' + file.name + '…');
+        const row = await CasaApi.aiAdmin.addReference({ key: area, name: file.name, mimeType: file.type, size: file.size });
+        for (let i = 0; i * PART < file.size; i += 1) await CasaApi.aiAdmin.addChunk(row.id, i, await base64(file.slice(i * PART, (i + 1) * PART)));
+        say('AI is reading ' + file.name + '…');
+        await CasaApi.aiAdmin.readReference(row.id);
+      }
+      frame();
+    });
+  }
+
+  const { admin } = await Studio.boot('aicontrol');
+  if (admin) frame();
+  else main.innerHTML = '<p class="page-sub">This page is for the Owner and Admin.</p>';
+</script>
+
+<script src="assets/sidebar.js" defer></script>
+</body>
+</html>

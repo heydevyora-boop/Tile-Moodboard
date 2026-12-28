@@ -1,3 +1,4 @@
+import { recordUsage } from './aiUsage.service';
 import fs from 'fs';
 import path from 'path';
 
@@ -419,6 +420,24 @@ export async function checkPythonAIHealth(): Promise<JSONResponse> {
 // ============================================================
 
 export async function generateVisualization(
+  request: VisualizationRequest,
+): Promise<PythonAIResponse> {
+  const response = await requestVisualization(request);
+  // The Python service calls the image model itself and reports no token
+  // counts, so this is an estimate: one picture per successful generation.
+  if (response?.success !== false) {
+    await recordUsage({
+      feature: 'Scene image generation',
+      detail: `${request.product_id} · ${request.surface}`,
+      model: 'gemini-image (Python service)',
+      images: 1,
+      estimated: true,
+    });
+  }
+  return response;
+}
+
+async function requestVisualization(
   request: VisualizationRequest,
 ): Promise<PythonAIResponse> {
   // ==========================================================

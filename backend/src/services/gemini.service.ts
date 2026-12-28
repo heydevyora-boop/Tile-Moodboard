@@ -3,6 +3,7 @@ import { logger } from '@utils/logger';
 import { AppError } from '@utils/AppError';
 import { retryWithBackoff } from '@utils/retry';
 import { resolveActiveKeyValue } from './apiKey.service';
+import { recordUsage } from './aiUsage.service';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -54,6 +55,12 @@ export interface GenerateContentOptions {
    * so no existing behaviour moves.
    */
   images?: GeminiImage[];
+  /** What this call was for, as the AI usage page names it. */
+  feature?: string;
+  detail?: string;
+  userId?: string;
+  /** Overrides the configured model. */
+  model?: string;
   /** Per-call overrides for slow reads (a floor plan); default to config. */
   timeoutMs?: number;
   maxRetries?: number;
@@ -109,8 +116,8 @@ export class GeminiClient {
     return !!(await this.resolveApiKey());
   }
 
-  private buildUrl(): string {
-    return `${GEMINI_API_BASE}/models/${config.gemini.model}:generateContent`;
+  private buildUrl(model?: string): string {
+    return `${GEMINI_API_BASE}/models/${model || config.gemini.model}:generateContent`;
   }
 
   /**
@@ -143,7 +150,7 @@ export class GeminiClient {
 
     let res: Response;
     try {
-      res = await this.fetchImpl(`${this.buildUrl()}?key=${apiKey}`, {
+      res = await this.fetchImpl(`${this.buildUrl(options.model)}?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -216,7 +223,7 @@ export class GeminiClient {
       throw AppError.internal('Gemini API key is not configured (set GEMINI_API_KEY or add one in Admin > API Keys)');
     }
 
-    return retryWithBackoff(() => this.callOnce(prompt, options, apiKey), {
+    const result = await retryWithBackoff(() => this.callOnce(prompt, options, apiKey), {
       maxRetries: options.maxRetries ?? config.gemini.maxRetries,
       baseDelayMs: config.gemini.retryBaseDelayMs,
       isRetryable: (err) => err instanceof GeminiError && err.retryable,
@@ -226,6 +233,18 @@ export class GeminiClient {
         logger.warn(`Gemini request retry ${attempt}/${config.gemini.maxRetries} after ${delay}ms: ${message}`);
       },
     });
+    await recordUsage({
+      feature: options.feature || 'Other AI call',
+      detail: options.detail,
+      userId: options.userId,
+      model: options.model || config.gemini.model,
+      inputTokens: result.usage?.promptTokens,
+      // Total minus prompt includes the model's thinking, which is billed.
+      outputTokens: result.usage?.totalTokens !== undefined
+        ? result.usage.totalTokens - (result.usage.promptTokens ?? 0)
+        : result.usage?.candidateTokens,
+    });
+    return result;
   }
 
   /** Convenience wrapper for structured output — parses the JSON Gemini was asked to return. */
@@ -238,6 +257,41 @@ export class GeminiClient {
     }
   }
 
+  /** One picture from an image model, with the given pictures as reference. */
+  async generateImage(
+    prompt: string,
+    images: GeminiImage[],
+    options: { model: string; feature: string; detail?: string; userId?: string },
+  ): Promise<GeminiImage> {
+    const apiKey = await this.resolveApiKey();
+    if (!apiKey) throw AppError.internal('Gemini API key is not configured');
+    const res = await this.fetchImpl(`${this.buildUrl(options.model)}?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(55_000),
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }, ...images.map((i) => ({ inlineData: i }))] }],
+        generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      candidates?: Array<{ content?: { parts?: Array<{ inlineData?: GeminiImage }> } }>;
+      usageMetadata?: { promptTokenCount?: number };
+    } & GeminiApiErrorBody;
+    if (!res.ok) throw this.classifyError(res.status, body, null);
+    const out = body.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData;
+    if (!out) throw new GeminiError('The image model returned no picture', 502, false);
+    await recordUsage({
+      feature: options.feature,
+      detail: options.detail,
+      userId: options.userId,
+      model: options.model,
+      inputTokens: body.usageMetadata?.promptTokenCount,
+      images: 1,
+    });
+    return out;
+  }
+
   /** Lightweight live connectivity check — used by the admin integrations status endpoint. */
   async testConnection(): Promise<{ ok: boolean; model: string; latencyMs: number; message?: string }> {
     const start = Date.now();
@@ -245,7 +299,7 @@ export class GeminiClient {
       return { ok: false, model: config.gemini.model, latencyMs: 0, message: 'GEMINI_API_KEY is not set' };
     }
     try {
-      await this.generateContent('Reply with exactly one word: OK', { maxOutputTokens: 8 });
+      await this.generateContent('Reply with exactly one word: OK', { maxOutputTokens: 8, feature: 'Connection test' });
       return { ok: true, model: config.gemini.model, latencyMs: Date.now() - start };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

@@ -1,3 +1,4 @@
+import { recordUsage } from './aiUsage.service';
 import fs from 'fs';
 import os from 'os';
 import crypto from 'crypto';
@@ -306,6 +307,15 @@ async function runExtractionInner(catalogId: string, catalog: Awaited<ReturnType
   }
   const result = parseResultLine<ExtractionResult>(stdout, 'RESULT_JSON:');
   const fullLog = logBuffer.join('\n');
+  // The extractor is Python and reports no token counts: a per-catalog estimate.
+  await recordUsage({
+    feature: 'Catalog extraction',
+    detail: `catalog ${catalogId}`,
+    model: 'gemini (Python extractor)',
+    inputTokens: 200_000,
+    outputTokens: 20_000,
+    estimated: true,
+  });
 
   if (!result.success) {
     await prisma.catalog.update({
