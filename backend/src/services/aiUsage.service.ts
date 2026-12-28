@@ -25,10 +25,10 @@ export interface Rates {
 export const DEFAULT_RATES: Rates = {
   usdInr: 85,
   models: {
-    'flash-lite': { input: 0.1, output: 0.4, image: 0.035 },
-    image: { input: 0.3, output: 2.5, image: 0.067 },
+    'flash-lite': { input: 0.3, output: 2.5, image: 0.034 },
+    image: { input: 0.5, output: 3, image: 0.067 },
     pro: { input: 2, output: 12, image: 0.134 },
-    default: { input: 0.3, output: 2.5, image: 0.067 },
+    default: { input: 1.5, output: 9, image: 0.067 },
   },
 };
 
