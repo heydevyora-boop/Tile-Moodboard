@@ -25,7 +25,7 @@ import { geminiClient, GeminiError, type GenerateContentOptions } from '@service
 import { instructionsFor, referenceImagesFor } from '@services/aiInstruction.service';
 import { fetchReferenceImage } from '@services/libraryMatch.service';
 import { googleDriveClient } from '@services/googleDrive.service';
-import { driveFileIdFromUrl } from '@services/referenceImages.service';
+import { driveFileIdFromUrl, normalizeDriveImageUrl, toDriveFetchUrl } from '@services/referenceImages.service';
 
 export const ROOM_TYPES = [
   'living', 'dining', 'bedroom', 'kitchen', 'bathroom', 'powder', 'vanity',
@@ -93,10 +93,17 @@ export interface Room {
 export type Point = [number, number];
 
 /** The way you walk from this floor: "up" to the floor above, "down" to the one below. */
-export interface Stairs {
+export interface StairArrow {
   flow: 'up' | 'down';
   /** Walking line, first step to last, each point 0..1 of the room's box. */
   path: Point[];
+}
+
+export interface Stairs extends StairArrow {
+  /** Further flights in the same stairwell, each with its own arrow. */
+  more?: StairArrow[];
+  /** What is between the flights: a hall to stand on, or nothing. Absent until somebody says. */
+  middle?: 'hall' | 'open';
 }
 
 export const LINE_KINDS = ['wall', 'gap', 'door', 'window', 'dim'] as const;
@@ -222,7 +229,7 @@ Return ONLY JSON:
 {"floors":[{"page":0,"name":"Ground Floor","scale":{"from":[92,40],"to":[951,40],"metres":14.71},
 "lines":[{"kind":"wall","from":[100,80],"to":[260,80]},{"kind":"door","from":[260,80],"to":[330,80],"opens":"S","entrance":true},{"kind":"window","from":[330,80],"to":[480,80]}],
 "rooms":[{"name":"Master Bedroom","type":"bedroom","box":[100,80,420,360],"w":3.6,"d":4.2,"dimensionSource":"written","question":""},
-{"name":"Stairs","type":"staircase","box":[500,600,800,760],"w":2.1,"d":3.6,"dimensionSource":"estimated","question":"","stairs":{"flow":"up","path":[[640,790],[640,520],[720,520],[720,790]]}}],
+{"name":"Stairs","type":"staircase","box":[500,600,800,760],"w":2.1,"d":3.6,"dimensionSource":"estimated","question":"","stairs":{"flow":"up","path":[[640,790],[640,520],[720,520],[720,790]],"middle":"open"}}],
 "items":[{"type":"bed","box":[110,150,260,290],"front":"S"}],
 "columns":[{"shape":"square","box":[60,40,90,70],"w":0.3,"d":0.3}],
 "wallHeight":2.8,"wallThickness":0.15,"ffl":0,"entranceQuestion":"","unsure":[]}]}
@@ -247,7 +254,8 @@ STEP 2 - WALLS, DOORS, WINDOWS ("lines")
 - MAIN ENTRANCE: on the whole floor at most one door may have "entrance":true: the building's primary, publicly used way in, judged by which exterior door connects to the main approach, reception, lobby or entry circulation. A door to a service yard, balcony or back alley is not automatically it. If you cannot tell, mark none and put one short question in "entranceQuestion".
 
 STEP 3 - ROOMS
-- Every named room or zone, and every other enclosed space. The box follows the inner face of its walls exactly.
+- Every named room or zone, and every other enclosed space, each listed ONCE. The box follows the inner face of its walls exactly.
+- "name" is the label printed inside that space, exactly as written. Never give two spaces the same name: when a label repeats, or a space has no label, tell them apart by number ("Toilet 1", "Toilet 2").
 - "type" is one of: ${ROOM_TYPES.filter((t) => t !== 'furniture').join(', ')}. A washroom or toilet is "bathroom"; veranda, terrace or sit-out "balcony"; a porch or car space "parking"; a wash-basin counter area "vanity"; a shop or display hall "living".
 - w and d are its left-right and top-bottom size in METRES, from the written dimensions; estimate if none are written. "dimensionSource" is "written" only when you read a printed dimension for that space, otherwise "estimated". Never mark an estimate as "written".
 - If you cannot tell what a space is, include it with type "other" and a short question for the studio in "question". Never guess silently.
@@ -257,7 +265,8 @@ Every staircase is a room of type "staircase" whose box covers all its flights a
 - "path" is the walking line: where a person standing on THIS floor steps onto the first tread, then along the middle of each flight, a point at every turn or landing, to the last tread drawn. Follow the arrow on the drawing from its tail to its head. A straight flight has 2 points, an L 3, a U (dog-leg) 4.
 - "flow" is "up" if that walk climbs (label UP, or tread numbers rising along the arrow) and "down" if it descends (label DN, DOWN).
 - Check the direction against the label, the arrowhead, the tread numbers and the break line. An arrow labelled UP starts at the lowest tread; an arrow labelled DN starts at this floor's level and leads below it.
-- If one stairwell shows both an UP and a DN flight, list two staircase rooms, one per flight.
+- If one stairwell shows more than one arrow (an UP and a DN flight, or two flights side by side), keep ONE staircase room and put every further arrow in "more", each with its own "flow" and "path".
+- "middle" is what lies between the flights: "hall" if there is floor to stand on there (a hall, lobby or wide landing), "open" if there is nothing (a stairwell, void or just the gap between flights). Leave it out when the drawing does not show it, and ask in "question" what is in the middle of the stairs.
 - If nothing drawn tells the direction, leave "stairs" out and ask in "question" whether the stairs go up or down from this floor.
 
 STEP 5 - ITEMS
@@ -394,10 +403,24 @@ function points(value: unknown, least: number): Point[] | undefined {
   return list.length >= least ? list : undefined;
 }
 
-function stairsOf(value: unknown): Stairs | undefined {
-  const raw = value as Stairs | null | undefined;
+const MAX_MORE_ARROWS = 3;
+
+function arrowOf(value: unknown): StairArrow | undefined {
+  const raw = value as StairArrow | null | undefined;
   const path = points(raw?.path, 2);
   return path && { flow: raw?.flow === 'down' ? 'down' : 'up', path };
+}
+
+function stairsOf(value: unknown): Stairs | undefined {
+  const raw = value as Stairs | null | undefined;
+  const first = arrowOf(raw);
+  if (!first) return undefined;
+  const more = (Array.isArray(raw?.more) ? raw!.more : []).map(arrowOf).filter((a): a is StairArrow => !!a).slice(0, MAX_MORE_ARROWS);
+  return {
+    ...first,
+    ...(more.length ? { more } : {}),
+    ...(raw?.middle === 'hall' || raw?.middle === 'open' ? { middle: raw.middle } : {}),
+  };
 }
 
 function parseLines(value: unknown): PlanLine[] {
@@ -462,13 +485,35 @@ function words(value: unknown): string[] {
   return Array.isArray(value) ? value.map((v) => text(v, '')).filter(Boolean).slice(0, 6) : [];
 }
 
+/** Two spaces never share a name: "Toilet", "Toilet" become "Toilet 1", "Toilet 2". */
+function nameApart(rooms: Room[]): void {
+  const key = (name: string) => name.toLowerCase();
+  const used = new Map<string, number>();
+  for (const room of rooms) used.set(key(room.name), (used.get(key(room.name)) ?? 0) + 1);
+  const taken = new Set(used.keys());
+  for (const room of rooms) {
+    if (used.get(key(room.name))! < 2) continue;
+    let n = 1;
+    while (taken.has(key(`${room.name} ${n}`))) n += 1;
+    room.name = `${room.name} ${n}`;
+    taken.add(key(room.name));
+  }
+}
+
+/** How much of two boxes is the same place, 0..1. */
+function overlap(a: Box, b: Box): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? (w * h) / (a.w * a.h + b.w * b.h - w * h) : 0;
+}
+
 export function normaliseLayout(raw: unknown, origin: 'ai' | 'user' = 'ai'): Layout {
   const floors = (raw as Layout | null)?.floors;
   if (!Array.isArray(floors)) return { floors: [] };
   let counter = 0;
   const seen = new Set<string>();
 
-  return {
+  const layout: Layout = {
     floors: floors.slice(0, MAX_FLOORS).map((floor, f) => {
       const scale = Number(floor?.scale) > 0 ? Number(floor.scale) : null;
       const aspect = Number(floor?.aspect) > 0 ? Number(floor.aspect) : 1;
@@ -547,6 +592,8 @@ export function normaliseLayout(raw: unknown, origin: 'ai' | 'user' = 'ai'): Lay
       };
     }),
   };
+  nameApart(layout.floors.flatMap((floor) => floor.rooms));
+  return layout;
 }
 
 /** Metres across a drawing nobody has measured yet; the studio corrects it in the editor. */
@@ -633,16 +680,23 @@ function readScale(raw: ReadFloor['scale'], aspect: number): number | null {
 
 /** The walking line, from points on the drawing to shares of the staircase's own box. */
 function readStairs(raw: unknown, at: Box | null): unknown {
-  const stairs = raw as { flow?: string; path?: unknown[] } | undefined;
+  const stairs = raw as { flow?: string; path?: unknown[]; more?: unknown[]; middle?: string } | undefined;
   if (!at || !Array.isArray(stairs?.path) || !['up', 'down'].includes(stairs!.flow ?? '')) return undefined;
   return {
     flow: stairs!.flow,
     path: stairs!.path!.filter(isPoint).map(([x, y]) => [(x / 1000 - at.x) / at.w, (y / 1000 - at.y) / at.h]),
+    more: (Array.isArray(stairs!.more) ? stairs!.more : []).map((arrow) => readStairs(arrow, at)).filter(Boolean),
+    middle: stairs!.middle,
   };
 }
 
 const BOX_SCHEMA = { type: 'ARRAY', items: { type: 'INTEGER' } };
 const POINT_SCHEMA = BOX_SCHEMA;
+const ARROW_SCHEMA = {
+  type: 'OBJECT',
+  properties: { flow: { type: 'STRING', enum: ['up', 'down'] }, path: { type: 'ARRAY', items: POINT_SCHEMA } },
+  required: ['flow', 'path'],
+};
 
 /** READ_PLAN's JSON, as the schema Gemini has to generate against. */
 const PLAN_SCHEMA = {
@@ -718,7 +772,11 @@ const PLAN_SCHEMA = {
                 question: { type: 'STRING' },
                 stairs: {
                   type: 'OBJECT',
-                  properties: { flow: { type: 'STRING', enum: ['up', 'down'] }, path: { type: 'ARRAY', items: POINT_SCHEMA } },
+                  properties: {
+                    ...ARROW_SCHEMA.properties,
+                    more: { type: 'ARRAY', items: ARROW_SCHEMA },
+                    middle: { type: 'STRING', enum: ['hall', 'open'] },
+                  },
                   required: ['flow', 'path'],
                 },
               },
@@ -787,25 +845,91 @@ async function readPlan(prompt: string, options: GenerateContentOptions): Promis
 }
 
 export async function analysePlan(files: PlanFile[], userId?: string, detail?: string): Promise<Layout> {
-  const own = await instructionsFor(['floorplan.analyse']);
-  const raw = await readPlan(
-    own ? `${READ_PLAN}\n\nThe studio's own instructions:\n${own}` : READ_PLAN,
-    {
-      images: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
-      temperature: 0.1,
-      maxOutputTokens: 65536,
-      model: PLAN_MODEL,
-      feature: 'Floor plan reading',
-      detail,
-      userId,
-    },
-  );
+  return layoutFrom(await readPlan(await readingPrompt(), readingOptions(files, 'Floor plan reading', userId, detail)), files);
+}
 
+async function readingPrompt(): Promise<string> {
+  const own = await instructionsFor(['floorplan.analyse']);
+  return own ? `${READ_PLAN}\n\nThe studio's own instructions:\n${own}` : READ_PLAN;
+}
+
+const readingOptions = (images: { mimeType: string; data: string }[], feature: string, userId?: string, detail?: string): GenerateContentOptions => ({
+  images: images.map((f) => ({ mimeType: f.mimeType, data: f.data })),
+  temperature: 0.1,
+  maxOutputTokens: 65536,
+  model: PLAN_MODEL,
+  feature,
+  detail,
+  userId,
+});
+
+const mille = (n: number) => Math.round(n * 1000);
+const milleBox = (b: Box) => [mille(b.y), mille(b.x), mille(b.y + b.h), mille(b.x + b.w)];
+
+/** A layout back in the form the AI writes it, so it can correct its own reading. */
+function asReading(layout: Layout): PlanReading {
+  return {
+    floors: layout.floors.map((floor) => ({
+      page: floor.page,
+      name: floor.name,
+      lines: floor.lines.filter((l) => l.kind === 'wall' || l.kind === 'door' || l.kind === 'window').map((l) => {
+        const [dx, dy] = [l.x2 - l.x1, l.y2 - l.y1];
+        const [nx, ny] = l.flip ? [dy, -dx] : [-dy, dx];
+        const opens = Math.abs(nx) > Math.abs(ny) ? (nx > 0 ? 'E' : 'W') : ny > 0 ? 'S' : 'N';
+        return {
+          kind: l.kind, from: [mille(l.x1), mille(l.y1)], to: [mille(l.x2), mille(l.y2)],
+          ...(l.kind === 'door' ? { opens } : {}), ...(l.entrance ? { entrance: true } : {}),
+        };
+      }),
+      rooms: floor.rooms.flatMap((room) => {
+        if (!room.box) return [];
+        const { x, y, w, h } = room.box;
+        const arrow = (a: StairArrow) => ({ flow: a.flow, path: a.path.map(([u, v]) => [mille(x + u * w), mille(y + v * h)]) });
+        return [{
+          name: room.name, type: room.type, box: milleBox(room.box), w: room.w, d: room.d,
+          dimensionSource: room.status === 'drawing_verified' ? 'written' : 'estimated', question: room.question,
+          ...(room.stairs ? { stairs: { ...arrow(room.stairs), more: (room.stairs.more ?? []).map(arrow), middle: room.stairs.middle } } : {}),
+        }];
+      }),
+      items: floor.items.map((item) => ({ type: item.type, box: milleBox(item.box), front: item.front })),
+      columns: floor.columns.flatMap((c) => (c.box ? [{ shape: c.shape, box: milleBox(c.box), w: c.w, d: c.d }] : [])),
+      // A default was never read off the drawing, so it is not handed back as if it had been.
+      ...(floor.levelsStatus === 'drawing_verified' ? { wallHeight: floor.wallHeight, wallThickness: floor.wallThickness, ffl: floor.ffl } : {}),
+      entranceQuestion: floor.entranceQuestion, unsure: floor.unsure,
+    })),
+  };
+}
+
+const marksIn = (layout: Layout) => layout.floors.reduce((n, f) => n + f.rooms.length + f.lines.length + f.items.length, 0);
+
+/**
+ * The AI compares its first reading, drawn over the plan, with the plan
+ * itself and corrects it. The first reading stands if this fails or comes
+ * back with most of it missing.
+ */
+export async function recheckPlan(files: PlanFile[], first: Layout, overlays: PlanFile[], userId?: string, detail?: string): Promise<Layout> {
+  const prompt = [
+    await readingPrompt(),
+    `\nSECOND LOOK. The first ${files.length} image(s) are the plan. The next ${overlays.length} are your first reading drawn on top of the same pages: walls red, doors orange, windows blue, rooms in their own colours with their names, furniture green, columns black.`,
+    'Compare them closely. Find every misplaced, missing, doubled or extra wall, door, window, room, stair arrow, item and column, and every wrong name, and return the corrected FULL JSON. Keep what is already right unchanged, and include "scale" again.',
+    `First reading: ${JSON.stringify(asReading(first))}`,
+  ].join('\n');
+  const second = layoutFrom(await readPlan(prompt, readingOptions([...files, ...overlays], 'Floor plan second look', userId, detail)), files);
+  if (marksIn(second) < marksIn(first) * 0.6) throw new GeminiError('The second look lost part of the plan.', 502, false);
+  return second;
+}
+
+/** The same space listed twice is one space. */
+function onceEach<T extends { box: Box | null; type?: unknown }>(rooms: T[]): T[] {
+  return rooms.filter((room, i) => !rooms.slice(0, i).some((other) => room.box && other.box && other.type === room.type && overlap(room.box, other.box) > 0.7));
+}
+
+function layoutFrom(raw: PlanReading, files: PlanFile[]): Layout {
   const floors = (raw.floors ?? []).map((floor) => {
     const page = Math.min(files.length - 1, Math.max(0, Number(floor.page) || 0));
     const aspect = (files[page]?.width || 1) / (files[page]?.height || 1);
     const lines = readLines(floor.lines);
-    const read = (floor.rooms ?? []).map((room) => ({ ...room, stairs: room.stairs, dimensionSource: room.dimensionSource, box: readBox(room.box) }));
+    const read = onceEach((floor.rooms ?? []).map((room) => ({ ...room, stairs: room.stairs, dimensionSource: room.dimensionSource, box: readBox(room.box) })));
     const closed = enclose(lines, read);
     const rooms = read.map((room) => ({
       ...room,
@@ -839,6 +963,72 @@ export async function analysePlan(files: PlanFile[], userId?: string, detail?: s
     throw AppError.badRequest('No rooms could be read from this file. Upload a clear floor plan drawing.');
   }
   return layout;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Everything else on the drawing that looks like one marked thing
+// ─────────────────────────────────────────────────────────────────────────
+
+export const SIMILAR_KINDS = ['room', 'column', 'item', 'door', 'window'] as const;
+export interface Likeness { kind: (typeof SIMILAR_KINDS)[number]; label: string; box: Box }
+export interface Found { box: Box; front?: PlanItem['front']; line?: Pick<PlanLine, 'x1' | 'y1' | 'x2' | 'y2' | 'flip'> }
+
+const SIMILAR_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    found: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          box: BOX_SCHEMA,
+          front: { type: 'STRING', enum: [...FRONTS] },
+          from: POINT_SCHEMA,
+          to: POINT_SCHEMA,
+          opens: { type: 'STRING', enum: [...FRONTS] },
+        },
+        required: ['box'],
+      },
+    },
+  },
+  required: ['found'],
+};
+
+export async function findSimilar(file: PlanFile, like: Likeness, sample: string | undefined, userId?: string, detail?: string): Promise<Found[]> {
+  const opening = like.kind === 'door' || like.kind === 'window';
+  const prompt = [
+    `Image 1 is a floor plan. One ${like.kind === 'item' ? 'piece of furniture' : like.kind === 'room' ? 'element' : like.kind} on it is marked: "${like.label}", inside the box [${milleBox(like.box).join(', ')}] ([ymin, xmin, ymax, xmax], 0..1000 of the full image).`,
+    sample ? 'Image 2 is a close-up of that marked element.' : '',
+    'Find EVERY other element on the plan drawn with the same symbol or shape: same kind of thing and similar size. It may be rotated or mirrored. Check the whole drawing, row by row.',
+    'Give each one a tight box in the same coordinates. Do not repeat the marked one, do not list the same element twice, and leave out anything that is a different thing or that you are not confident about.',
+    like.kind === 'item' ? '"front" is the side it is used from, away from the wall behind it: N is up on the drawing, E right, S down, W left.' : '',
+    opening ? 'Also give "from" and "to" as [x, y], the two jambs on the centre line of the wall. For a door, "from" is the hinge jamb and "opens" is the side of the wall the swing arc is drawn on.' : '',
+    'Return ONLY JSON: {"found":[...]}. If there is no other one, return {"found":[]}.',
+  ].filter(Boolean).join('\n');
+  const answer = await geminiClient.generateJSON<{ found?: Array<{ box?: number[]; front?: string } & ReadLine> }>(prompt, {
+    images: [{ mimeType: file.mimeType, data: file.data }, ...(sample ? [{ mimeType: 'image/jpeg', data: sample }] : [])],
+    responseSchema: SIMILAR_SCHEMA,
+    temperature: 0.1,
+    maxOutputTokens: 16384,
+    model: PLAN_MODEL,
+    feature: 'Floor plan find similar',
+    detail,
+    userId,
+    timeoutMs: 55_000,
+    maxRetries: 0,
+  });
+  const out: Found[] = [];
+  for (const one of (answer.found ?? []).slice(0, 150)) {
+    const line = opening ? readLines([{ ...one, kind: like.kind }])[0] : undefined;
+    const at = box(readBox(one.box) ?? (line && { x: Math.min(line.x1!, line.x2!), y: Math.min(line.y1!, line.y2!), w: Math.abs(line.x2! - line.x1!), h: Math.abs(line.y2! - line.y1!) }));
+    if (!at || (opening && !line) || [like.box, ...out.map((o) => o.box)].some((other) => overlap(other, at) > 0.5)) continue;
+    out.push({
+      box: at,
+      ...(FRONTS.includes(one.front as PlanItem['front']) ? { front: one.front as PlanItem['front'] } : {}),
+      ...(line ? { line: { x1: share(line.x1), y1: share(line.y1), x2: share(line.x2), y2: share(line.y2), flip: line.flip } } : {}),
+    });
+  }
+  return out;
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -894,7 +1084,20 @@ const TILE_SELECT = {
 } as const;
 
 type TileRow = Omit<TileSummary, 'brand'> & { brand: { name: string } };
-const summary = (t: TileRow): TileSummary => ({ ...t, brand: t.brand.name });
+const summary = (t: TileRow): TileSummary => ({ ...t, imageUrl: normalizeDriveImageUrl(t.imageUrl), brand: t.brand.name });
+
+/** The file of a picture kept on this server, or null if it is not there. */
+function extractedFile(imageUrl: string): string | null {
+  const root = path.resolve(config.catalog.extractedDir);
+  const file = path.resolve(root, decodeURIComponent(imageUrl.slice('/static/extracted/'.length)));
+  return file.startsWith(root + path.sep) && fs.existsSync(file) ? file : null;
+}
+
+/** Can this tile's picture be shown at all? One that cannot is never suggested. */
+function hasPicture({ imageUrl }: { imageUrl: string | null }): boolean {
+  if (!imageUrl) return false;
+  return imageUrl.startsWith('/static/extracted/') ? !!extractedFile(imageUrl) : /^https?:\/\//i.test(imageUrl);
+}
 
 function rank(pool: TileRow[], type: RoomType, surface: 'floor' | 'wall', offset: number): string[] {
   const words = ROOM_WORDS[type];
@@ -916,12 +1119,12 @@ function rank(pool: TileRow[], type: RoomType, surface: 'floor' | 'wall', offset
 }
 
 export async function suggestTiles(layout: Layout): Promise<Layout> {
-  const pool = await prisma.tile.findMany({
+  const pool = (await prisma.tile.findMany({
     where: { inStock: true, imageUrl: { not: null } },
     select: TILE_SELECT,
     orderBy: { createdAt: 'desc' },
     take: 2000,
-  });
+  })).filter(hasPicture);
   let index = 0;
   for (const floor of layout.floors) {
     for (const room of floor.rooms) {
@@ -976,7 +1179,7 @@ export async function searchTiles(query: TileQuery): Promise<TileSummary[]> {
     orderBy: { createdAt: 'desc' },
     take: 60,
   });
-  return rows.map(summary);
+  return rows.filter(hasPicture).map(summary);
 }
 
 export async function tileFacets() {
@@ -999,18 +1202,18 @@ const NOT_TILED: RoomType[] = ['furniture', 'garden'];
  * The AI picks each space's tiles from the catalog, guided by the
  * studio's instructions for that kind of room and by the answers given.
  */
-export async function chooseTiles(layout: Layout, userId?: string, detail?: string): Promise<Layout> {
-  const rows = await prisma.tile.findMany({
+export async function chooseTiles(layout: Layout, whole: Pick<Brief, 'themes' | 'colours'>, userId?: string, detail?: string): Promise<Layout> {
+  const rows = (await prisma.tile.findMany({
     where: { inStock: true, imageUrl: { not: null } },
     select: TILE_SELECT,
     orderBy: { createdAt: 'desc' },
     take: 2000,
-  });
+  })).filter(hasPicture);
   if (rows.length === 0) throw AppError.badRequest('The catalog has no tiles with pictures yet.');
 
   const rooms = layout.floors.flatMap((f) => f.rooms).filter((r) => !NOT_TILED.includes(r.type));
   // A manageable shortlist: what matches the answers first.
-  const wanted = rooms.flatMap((r) => [...r.brief.colours, ...r.brief.themes, r.brief.size]).filter(Boolean).map((w) => w.toLowerCase());
+  const wanted = [...whole.themes, ...whole.colours, ...rooms.flatMap((r) => [...r.brief.colours, ...r.brief.themes, r.brief.size])].filter(Boolean).map((w) => w.toLowerCase());
   const shortlist = rows
     .map((t) => {
       const hay = [t.name, t.colorTone, t.collection, t.material, t.finish, t.size, t.bestRoom].join(' ').toLowerCase();
@@ -1025,8 +1228,12 @@ export async function chooseTiles(layout: Layout, userId?: string, detail?: stri
   const prompt = [
     'You are the tile designer of a studio. Choose tiles for every space below, ONLY from the catalog listed, by id.',
     'For each space give 3 floor options and 3 wall options, best first. Keep the whole home or office coherent: a space marked match=true follows the themes and colours of the other spaces.',
+    whole.themes.length || whole.colours.length
+      ? `The whole plan: themes ${whole.themes.join(', ') || 'your choice'}; colours ${whole.colours.join(', ') || 'your choice'}. A space with its own themes or colours follows its own.`
+      : '',
+    'Where a space names no theme or colour, decide it yourself: one coherent scheme for the whole plan, suited to what each space is used for.',
     'Floors need floor-suitable tiles (BASE or LARGE_FORMAT_BASE where possible); avoid BORDER tiles. Bathrooms and balconies need matte or anti-skid floors when the catalog says so.',
-    'Return ONLY JSON: {"rooms":[{"id":"r1","floor":["id"],"wall":["id"]}]}',
+    'Return ONLY JSON: {"rooms":[{"id":"r1","floor":[12,40,7],"wall":[3,8,21]}]}, where the numbers are catalog ids.',
     own ? `\nTHE STUDIO'S INSTRUCTIONS (follow them over the general rules):\n${own}` : '',
     '\nSPACES:',
     JSON.stringify(rooms.map((r) => ({
@@ -1034,13 +1241,14 @@ export async function chooseTiles(layout: Layout, userId?: string, detail?: stri
       themes: r.brief.themes, colours: r.brief.colours, size: r.brief.size || undefined, note: r.brief.note || undefined, match: r.brief.match,
     }))),
     '\nCATALOG:',
-    JSON.stringify(shortlist.map((t) => ({
-      id: t.id, name: t.name, size: t.size, type: t.type, finish: t.finish, colour: t.colorTone,
+    // Short numbers instead of database ids: far less for the AI to read and write, so it answers sooner.
+    JSON.stringify(shortlist.map((t, i) => ({
+      id: i + 1, name: t.name, size: t.size, type: t.type, finish: t.finish, colour: t.colorTone,
       material: t.material, collection: t.collection, brand: t.brand.name,
     }))),
   ].join('\n');
 
-  const answer = await geminiClient.generateJSON<{ rooms?: Array<{ id: string; floor?: string[]; wall?: string[] }> }>(prompt, {
+  const answer = await geminiClient.generateJSON<{ rooms?: Array<{ id: string; floor?: number[]; wall?: number[] }> }>(prompt, {
     temperature: 0.3,
     maxOutputTokens: 32768,
     model: PLAN_MODEL,
@@ -1051,11 +1259,11 @@ export async function chooseTiles(layout: Layout, userId?: string, detail?: stri
     maxRetries: 0,
   });
 
-  const known = new Set(shortlist.map((t) => t.id));
+  const picks = (list: number[] | undefined) => [...new Set((Array.isArray(list) ? list : []).flatMap((n) => shortlist[Number(n) - 1]?.id ?? []))].slice(0, OPTIONS_PER_SURFACE);
   for (const room of rooms) {
     const picked = answer.rooms?.find((r) => r.id === room.id);
-    const floor = (picked?.floor ?? []).filter((id) => known.has(id)).slice(0, OPTIONS_PER_SURFACE);
-    const wall = (picked?.wall ?? []).filter((id) => known.has(id)).slice(0, OPTIONS_PER_SURFACE);
+    const floor = picks(picked?.floor);
+    const wall = picks(picked?.wall);
     room.floorOptions = floor;
     room.wallOptions = wall;
     room.floorTileId = floor[0] ?? null;
@@ -1100,29 +1308,33 @@ export async function photoRender(room: Room, snapshot: string, userId?: string,
   });
 }
 
+/** Vercel refuses a reply over 4.5 MB. */
+const MAX_PICTURE_BYTES = 4_300_000;
+
 /**
  * A tile's picture, served from this host: WebGL refuses a texture from
  * another origin that sends no CORS header, and Drive sends none.
  */
 export async function readTileImage(imageUrl: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
   if (imageUrl.startsWith('/static/extracted/')) {
-    const root = path.resolve(config.catalog.extractedDir);
-    const file = path.resolve(root, decodeURIComponent(imageUrl.slice('/static/extracted/'.length)));
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return null;
+    const file = extractedFile(imageUrl);
+    if (!file) return null;
     const ext = path.extname(file).slice(1).toLowerCase();
     return { bytes: fs.readFileSync(file), mimeType: `image/${ext === 'jpg' ? 'jpeg' : ext || 'jpeg'}` };
   }
-  const driveId = driveFileIdFromUrl(imageUrl);
-  if (driveId) {
-    try {
-      const got = await googleDriveClient.downloadFile(driveId);
-      if (isRealImageBuffer(got.bytes)) return got;
-    } catch {
-      // No credential for this file; the public address is tried next.
-    }
-  }
   if (!/^https?:\/\//i.test(imageUrl)) return null;
-  return fetchReferenceImage(imageUrl);
+  // A Drive original can be bigger than the host lets a reply be, so the
+  // reduced copy the catalog itself shows comes first.
+  const reduced = await fetchReferenceImage(toDriveFetchUrl(imageUrl, 1600));
+  if (reduced && reduced.bytes.length <= MAX_PICTURE_BYTES) return reduced;
+  const driveId = driveFileIdFromUrl(imageUrl);
+  if (!driveId) return null;
+  try {
+    const got = await googleDriveClient.downloadFile(driveId);
+    return isRealImageBuffer(got.bytes) && got.bytes.length <= MAX_PICTURE_BYTES ? got : null;
+  } catch {
+    return null;
+  }
 }
 
 export function newToken(): string {

@@ -6,16 +6,20 @@
  * walls and where there is none, doors, windows, columns, the way stairs
  * run, text with arrows, and dimensions.
  */
-import { outline, sidesOf, side, along, straightPath, SIDES } from './floorplan-geometry.js';
+import {
+  outline, sidesOf, side, along, straightPath, SIDES, pushSide, pullCorner, isSquareCorner, cutOut, cutInTwo, lineOutside, arrowsOf,
+} from './floorplan-geometry.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const W = 1000;
 const TOOLS = [
-  ['select', 'Select', 'Click anything to select it. Drag to move, pull a round handle to resize.'],
+  ['select', 'Select', 'Click anything to select it. Drag to move it. On a block, pull a corner or a side; double-click a side to add a corner, or a corner to remove it.'],
   ['rect', 'Rectangle', 'Drag on the plan to draw a block.'],
   ['square', 'Square', 'Drag on the plan to draw a square block.'],
   ['circle', 'Circle', 'Drag on the plan to draw a round block.'],
   ['shape', 'Free shape', 'Click each corner of the space. Click the first corner again to finish.'],
+  ['cut', 'Cut', 'Click a wall or the side of a block to cut it there. Or drag a line right across a block to cut it in two.'],
+  ['trim', 'Cut out', 'Drag a box over the part to remove: a corner, a piece of a side, or a stretch of wall.'],
   ['text', 'Text', 'Click to write text, or drag from the text to what it points at for an arrow.'],
   ['wall', 'Wall', 'Drag to draw a wall.'],
   ['gap', 'No wall', 'Drag along a wall, or click one side of a block, where there is no wall.'],
@@ -47,6 +51,14 @@ const WORDS = [
 const clamp = (n, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, n));
 const round = (n) => Math.round(n * 100) / 100;
 const fine = (n) => Math.round(n * 10000) / 10000;
+const far = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+const MAX_ARROWS = 4;
+/** How much of two boxes is the same place, 0..1. */
+const overlap = (a, b) => {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? (w * h) / (a.w * a.h + b.w * b.h - w * h) : 0;
+};
 const newId = (letter) => letter + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
 /** 4.34 m, or 14'3" */
@@ -67,7 +79,53 @@ export function readLength(text, unit) {
   return Number(plain[1]) * size || null;
 }
 
-export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, onChange, onSave }) {
+/** The plan with what was read drawn over it, as a JPEG, for the AI to compare the two. */
+export async function overlayOf(file, floor) {
+  const image = new Image();
+  image.src = 'data:' + file.mimeType + ';base64,' + file.data;
+  await image.decode();
+  const fit = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement('canvas');
+  const [w, h] = [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight].map((n) => Math.round(n * fit));
+  const g = canvas.getContext('2d');
+  const thick = Math.max(3, w / 320);
+  const size = Math.max(11, w / 95);
+  g.font = '600 ' + size + 'px sans-serif';
+  g.drawImage(image, 0, 0, w, h);
+  const label = (text, x, y, ink) => { g.lineWidth = size / 3; g.strokeStyle = '#fff'; g.strokeText(text, x, y); g.fillStyle = ink; g.fillText(text, x, y); };
+  const line = (points, ink) => {
+    g.strokeStyle = ink;
+    g.lineWidth = thick;
+    g.beginPath();
+    points.forEach(([x, y], i) => (i ? g.lineTo(x * w, y * h) : g.moveTo(x * w, y * h)));
+    g.stroke();
+  };
+  for (const { box, color, name, stairs } of floor.rooms) {
+    if (!box) continue;
+    g.fillStyle = color + '40';
+    g.fillRect(box.x * w, box.y * h, box.w * w, box.h * h);
+    label(name, box.x * w + 4, box.y * h + size + 2, '#111');
+    for (const arrow of arrowsOf(stairs)) {
+      const path = arrow.path.map(([u, v]) => [box.x + u * box.w, box.y + v * box.h]);
+      line(path, '#c020c0');
+      label(arrow.flow === 'down' ? 'DOWN starts here' : 'UP starts here', path[0][0] * w, path[0][1] * h, '#c020c0');
+    }
+  }
+  for (const { box, type, front } of floor.items) {
+    g.strokeStyle = '#008c5a';
+    g.lineWidth = thick * 0.7;
+    g.strokeRect(box.x * w, box.y * h, box.w * w, box.h * h);
+    label(type + ' ' + front, box.x * w + 2, (box.y + box.h) * h - 3, '#005a3c');
+  }
+  for (const { box } of floor.columns) if (box) { g.fillStyle = '#000'; g.fillRect(box.x * w, box.y * h, box.w * w, box.h * h); }
+  for (const l of floor.lines) {
+    line([[l.x1, l.y1], [l.x2, l.y2]], { door: '#f08c00', window: '#006edc' }[l.kind] || '#dc1e1e');
+    if (l.kind === 'door') label(l.entrance ? 'entrance, hinge' : 'hinge', l.x1 * w, l.y1 * h, '#a04a00');
+  }
+  return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+}
+
+export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, onChange, onSave, onSimilar }) {
   const floor = () => plan.layout.floors[floorIndex];
   const file = plan.files[floor().page];
   const H = W / floor().aspect;
@@ -77,6 +135,12 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   let tool = 'select';
   let colour = null;
   let sel = ui.room ? { kind: 'room', id: ui.room } : null;
+  /** Several marks of one kind selected together, as {kind, id}. */
+  let group = [];
+  /** The corner last taken hold of on the selected block. */
+  let spot = null;
+  /** The last press with the select tool, to tell a double-click. */
+  let pressed = null;
   let pen = null;
   let ghost = null;
   let zoom = 1;
@@ -125,6 +189,9 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   const pointsOf = (room) => outline(room).map(([u, v]) => [X(room.box.x + u * room.box.w), Y(room.box.y + v * room.box.h)]);
   const within = (box, p) => [fine((p[0] / W - box.x) / box.w), fine((p[1] / H - box.y) / box.h)];
 
+  /** A stair arrow's line, in drawing units. */
+  const arrowOn = (room, arrow) => arrow.path.map(([u, v]) => [X(room.box.x + u * room.box.w), Y(room.box.y + v * room.box.h)]);
+
   /** Give a space the outline through these points; its box is what they span. */
   function setOutline(room, points) {
     const xs = points.map((p) => p[0]);
@@ -132,10 +199,15 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     const box = { x: Math.min(...xs) / W, y: Math.min(...ys) / H };
     box.w = Math.max(0.005, Math.max(...xs) / W - box.x);
     box.h = Math.max(0.005, Math.max(...ys) / H - box.y);
-    const path = room.stairs && room.box ? room.stairs.path.map(([u, v]) => [X(room.box.x + u * room.box.w), Y(room.box.y + v * room.box.h)]) : null;
+    const edge = (n, from, long, full) => Math.min(Math.abs(n - from * full), Math.abs(n - (from + long) * full)) < 0.5;
+    const plain = points.length === 4 && points.every((p) => edge(p[0], box.x, box.w, W) && edge(p[1], box.y, box.h, H));
+    // Doors the AI read hang on the sides of a rectangle; once it is another shape they stand for themselves.
+    if (!plain && room.box) readOpenings().filter((l) => l.read.room === room).forEach(adopt);
+    const arrows = room.box ? arrowsOf(room.stairs).map((arrow) => [arrow, arrowOn(room, arrow)]) : [];
     room.box = box;
-    room.points = points.map((p) => within(box, p));
-    if (path) room.stairs.path = path.map((p) => within(box, p).map((n) => clamp(n)));
+    if (plain) delete room.points;
+    else room.points = points.map((p) => within(box, p));
+    for (const [arrow, path] of arrows) arrow.path = path.map((p) => within(box, p).map((n) => clamp(n)));
     measure(room);
   }
 
@@ -230,7 +302,8 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     if (!from.length) return;
     to.push(snapshot());
     plan.layout.floors[floorIndex] = JSON.parse(from.pop());
-    if (sel && !selected()) select(null);
+    if ((sel && !selected()) || group.length) select(null);
+    spot = null;
     onChange();
     draw();
     panel();
@@ -242,15 +315,19 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   const selected = () => sel && floor()[LISTS[sel.kind]].find((item) => item.id === sel.id);
   function select(next) {
     sel = next;
+    group = [];
+    spot = null;
     ui.room = next && next.kind === 'room' ? next.id : null;
   }
+  const isOn = (kind, id) => [sel, ...group].some((one) => one && one.kind === kind && one.id === id);
+  const grouped = () => group.map(({ kind, id }) => floor()[LISTS[kind]].find((item) => item.id === id)).filter(Boolean);
 
   function removeSelected() {
-    const item = selected();
-    if (!item) return;
+    const gone = group.length ? grouped() : [selected()].filter(Boolean);
+    if (!gone.length) return;
     remember();
-    const list = floor()[LISTS[sel.kind]];
-    list.splice(list.indexOf(item), 1);
+    const key = LISTS[(sel || group[0]).kind];
+    floor()[key] = floor()[key].filter((item) => !gone.includes(item));
     select(null);
     draw();
     panel();
@@ -283,19 +360,23 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   }
 
   function drawStairs(g, room) {
-    const path = room.stairs.path.map(([u, v]) => [X(room.box.x + u * room.box.w), Y(room.box.y + v * room.box.h)]);
     const tone = '#d9730d';
+    if (room.stairs.middle) plate(g, [room.stairs.middle === 'hall' ? 'HALL' : 'OPEN'], X(room.box.x + room.box.w / 2), Y(room.box.y + room.box.h / 2) + (arrowsOf(room.stairs).length % 2 ? 20 * k : 0), 10 * k, room.stairs.middle === 'hall' ? '#2f7d4f' : '#6b6f76');
+    for (const arrow of arrowsOf(room.stairs)) drawArrow(g, arrowOn(room, arrow), arrow.flow, tone);
+  }
+
+  function drawArrow(g, path, flow, tone) {
     add('polyline', { points: poly(path), fill: 'none', stroke: tone, 'stroke-width': 3 * k, 'stroke-linejoin': 'round' }, g);
     add('circle', { cx: path[0][0], cy: path[0][1], r: 4 * k, fill: tone }, g);
     add('polygon', { points: poly(arrowHead(path[path.length - 2], path[path.length - 1], 13 * k)), fill: tone }, g);
     const middle = path[Math.floor((path.length - 1) / 2)];
     const next = path[Math.floor((path.length - 1) / 2) + 1];
-    plate(g, [room.stairs.flow === 'down' ? 'DOWN' : 'UP'], (middle[0] + next[0]) / 2, (middle[1] + next[1]) / 2, 10 * k, tone);
+    plate(g, [flow === 'down' ? 'DOWN' : 'UP'], (middle[0] + next[0]) / 2, (middle[1] + next[1]) / 2, 10 * k, tone);
   }
 
   function drawLine(line) {
     const [a, b] = [unit([line.x1, line.y1]), unit([line.x2, line.y2])];
-    const on = sel && sel.kind === 'line' && sel.id === line.id;
+    const on = isOn('line', line.id);
     const g = add('g', { 'data-line': line.id, class: 'ed-item' + (on ? ' on' : '') });
     const ink = line.entrance ? INK.entrance : INK[line.kind];
     const s = side(a, b);
@@ -323,7 +404,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       plate(g, [showLength(length(a, b), ui.unit)], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 11 * k, ink);
     }
     add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 16 * k }, g);
-    if (on) for (const [end, p] of [[1, a], [2, b]]) handle(p, { 'data-end': end });
+    if (on && !group.length) for (const [end, p] of [[1, a], [2, b]]) handle(p, { 'data-end': end });
   }
 
   const handle = (p, attrs) => add('circle', { cx: p[0], cy: p[1], r: 7 * k, class: 'ed-handle', 'stroke-width': 2 * k, ...attrs });
@@ -334,7 +415,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     const f = floor();
     // Small blocks lie over big ones, so each can be reached.
     for (const room of f.rooms.filter((r) => r.box).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)) {
-      const on = sel && sel.kind === 'room' && sel.id === room.id;
+      const on = isOn('room', room.id);
       const g = add('g', { 'data-room': room.id, class: 'ed-item mark' + (on ? ' on' : '') });
       const points = pointsOf(room);
       add('polygon', { points: poly(points), fill: room.color, 'fill-opacity': 0.28, stroke: room.color, 'stroke-width': (on ? 4 : 2.5) * k, 'stroke-linejoin': 'round' }, g);
@@ -348,7 +429,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       if (label.getComputedTextLength() > space && space > 0) { label.setAttribute('textLength', space); label.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
     }
     for (const c of f.columns.filter((item) => item.box)) {
-      const on = sel && sel.kind === 'column' && sel.id === c.id;
+      const on = isOn('column', c.id);
       const g = add('g', { 'data-column': c.id, class: 'ed-item' + (on ? ' on' : '') });
       const box = [X(c.box.x), Y(c.box.y), X(c.box.w), Y(c.box.h)];
       const look = { fill: '#e01b1b', stroke: on ? '#1a1512' : '#8f0f0f', 'stroke-width': (on ? 3 : 1) * k };
@@ -356,7 +437,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       else add('rect', { x: box[0], y: box[1], width: box[2], height: box[3], ...look }, g);
     }
     for (const piece of f.items) {
-      const on = sel && sel.kind === 'item' && sel.id === piece.id;
+      const on = isOn('item', piece.id);
       const g = add('g', { 'data-piece': piece.id, class: 'ed-item' + (on ? ' on' : '') });
       const { x, y, w, h } = piece.box;
       add('rect', { x: X(x), y: Y(y), width: X(w), height: Y(h), rx: 2 * k, fill: '#c08a4a', 'fill-opacity': 0.4, stroke: '#7a5236', 'stroke-width': (on ? 3 : 1.5) * k }, g);
@@ -367,7 +448,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     const order = { wall: 0, gap: 1, window: 2, door: 3, dim: 4 };
     [...f.lines, ...readOpenings()].sort((a, b) => order[a.kind] - order[b.kind]).forEach(drawLine);
     for (const note of f.notes) {
-      const on = sel && sel.kind === 'note' && sel.id === note.id;
+      const on = isOn('note', note.id);
       const g = add('g', { 'data-note': note.id, class: 'ed-item' + (on ? ' on' : '') });
       const at = unit([note.x, note.y]);
       const size = note.size * Math.max(1, k);
@@ -377,14 +458,24 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
         add('polygon', { points: poly(arrowHead(at, to, size * 0.9)), fill: note.color }, g);
       }
       plate(g, note.text.split('\n'), at[0], at[1], size, note.color);
-      if (on && note.to) handle(unit(note.to), { 'data-tip': 1 });
+      if (on && note.to && !group.length) handle(unit(note.to), { 'data-tip': 1 });
     }
     const item = selected();
     if (item && item.box) {
       const { x, y, w, h } = item.box;
-      for (const [cx, cy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) handle([X(x + cx * w), Y(y + cy * h)], { 'data-corner': `${cx}${cy}` });
-      if (item.points && item.points.length <= 12) pointsOf(item).forEach((p, i) => handle(p, { 'data-vertex': i, class: 'ed-handle ed-vertex' }));
-      if (item.stairs && item.type === 'staircase') item.stairs.path.forEach(([u, v], i) => handle([X(x + u * w), Y(y + v * h)], { 'data-step-point': i, class: 'ed-handle ed-path' }));
+      if (sel.kind === 'room') {
+        const points = pointsOf(item);
+        const many = points.length > 12;
+        // One square, off the corner, to make the whole block bigger or smaller.
+        const [cx, cy] = [Math.min(X(x + w) + 16 * k, W - 7 * k), Math.min(Y(y + h) + 16 * k, H - 7 * k)];
+        add('rect', { x: cx - 6 * k, y: cy - 6 * k, width: 12 * k, height: 12 * k, class: 'ed-handle', 'stroke-width': 2 * k, 'data-corner': '11' });
+        if (!many) points.forEach((p, i) => {
+          const s = side(p, points[(i + 1) % points.length]);
+          if (s.length > 36 * k) handle(onWall(s, s.length / 2), { 'data-side': i, r: 5 * k, class: 'ed-handle ed-side' });
+        });
+        points.forEach((p, i) => handle(p, { 'data-vertex': i, r: (many ? 4 : 7) * k, class: 'ed-handle ed-vertex' + (i === spot ? ' on' : '') }));
+        if (item.type === 'staircase') arrowsOf(item.stairs).forEach((arrow, n) => arrowOn(item, arrow).forEach((p, i) => handle(p, { 'data-arrow': n, 'data-step-point': i, class: 'ed-handle ed-path' })));
+      } else for (const [cx, cy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) handle([X(x + cx * w), Y(y + cy * h)], { 'data-corner': `${cx}${cy}` });
     }
     if (pen) {
       const points = pen.at ? [...pen.points, pen.at] : pen.points;
@@ -399,14 +490,36 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
 
   // ---- making things ----
 
+  /** A name no other space of the plan has: "Toilet", then "Toilet 2". */
+  function freeName(name, except) {
+    const taken = new Set(plan.layout.floors.flatMap((f) => f.rooms).filter((r) => r !== except).map((r) => r.name.toLowerCase()));
+    if (!taken.has(name.toLowerCase())) return name;
+    const base = name.replace(/\s+\d+$/, '');
+    let n = 2;
+    while (taken.has((base + ' ' + n).toLowerCase())) n += 1;
+    return base + ' ' + n;
+  }
+
   function newRoom(type, name) {
-    const room = { id: newId('m'), name, type, color: colour || colours[type], question: '', box: null, x: 0, y: 0, w: 2, d: 2, doors: [], windows: [], floorTileId: null, wallTileId: null, floorOptions: [], wallOptions: [] };
+    const room = { id: newId('m'), name: freeName(name), type, color: colour || colours[type], question: '', box: null, x: 0, y: 0, w: 2, d: 2, doors: [], windows: [], floorTileId: null, wallTileId: null, floorOptions: [], wallOptions: [] };
     floor().rooms.push(room);
     return room;
   }
 
   function startStairs(room) {
     room.stairs = { flow: 'up', path: straightPath(room.w, room.d) };
+  }
+
+  /** One more arrow beside the ones already there, to be dragged into place. */
+  function addArrow(room) {
+    const [first, ...more] = arrowsOf(room.stairs);
+    const [a, b] = [first.path[0], first.path[first.path.length - 1]];
+    const level = Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]);
+    const middle = (level ? a[1] + b[1] : a[0] + b[0]) / 2;
+    const taken = [middle, ...more.map(({ path }) => (path[0][level ? 1 : 0] + path[path.length - 1][level ? 1 : 0]) / 2)];
+    // Where there is most space left across the stairs.
+    const free = [0.15, 0.3, 0.5, 0.7, 0.85].sort((p, q) => Math.min(...taken.map((n) => Math.abs(n - q))) - Math.min(...taken.map((n) => Math.abs(n - p))))[0];
+    room.stairs.more = [...more, { flow: first.flow, path: level ? [[a[0], free], [b[0], free]] : [[free, a[1]], [free, b[1]]] }];
   }
 
   function finishBlock(from, to) {
@@ -469,9 +582,314 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     return { kind: 'note', id: note.id };
   }
 
+  // ---- copies ----
+
+  const LETTERS = { room: 'm', line: 'l', note: 'n', column: 'c', item: 'i' };
+  /** A mark of its own, like this one; it is not placed yet. */
+  function copyOf(kind, item) {
+    const copy = { ...JSON.parse(JSON.stringify(item)), id: newId(LETTERS[kind]) };
+    delete copy.entrance;
+    if (kind === 'room') Object.assign(copy, { name: freeName(item.name), question: '' });
+    floor()[LISTS[kind]].push(copy);
+    return copy;
+  }
+
+  function duplicate() {
+    const item = selected();
+    if (!item) return;
+    remember();
+    const copy = copyOf(sel.kind, item);
+    /** A step to the side, or back when there is no room for it. */
+    const step = (values, by) => (Math.max(...values) + by <= 1 ? by : Math.min(...values) - by >= 0 ? -by : 0);
+    if (copy.box) {
+      const { x, y, w, h } = copy.box;
+      copy.box = { ...copy.box, x: x + step([x, x + w], 0.03), y: y + step([y, y + h], 0.03) };
+      measure(copy);
+    } else if (sel.kind === 'note') {
+      const [dx, dy] = [step([copy.x, copy.to ? copy.to[0] : copy.x], 0.05), step([copy.y, copy.to ? copy.to[1] : copy.y], 0.05)];
+      Object.assign(copy, { x: fine(copy.x + dx), y: fine(copy.y + dy), to: copy.to && [fine(copy.to[0] + dx), fine(copy.to[1] + dy)] });
+    } else {
+      const [a, b] = [unit([copy.x1, copy.y1]), unit([copy.x2, copy.y2])];
+      const s = side(a, b);
+      // An opening goes further along its wall; a wall or a dimension goes beside itself.
+      const seated = ['door', 'window', 'gap'].includes(copy.kind);
+      const by = seated ? s.length + 0.25 * perMetre() : 28 * k;
+      const way = seated ? s.dir : [-s.dir[1], s.dir[0]];
+      const moved = (n) => [a, b].map((p) => [p[0] + way[0] * n, p[1] + way[1] * n]);
+      const fits = (n) => moved(n).every((p) => p[0] >= 0 && p[0] <= W && p[1] >= 0 && p[1] <= H) && (!seated || wallAt(moved(n)[0], reach(), s.dir) && wallAt(moved(n)[1], reach(), s.dir));
+      const [p, q] = moved([by, -by].find(fits) ?? by).map(share);
+      Object.assign(copy, { x1: p[0], y1: p[1], x2: q[0], y2: q[1] });
+    }
+    select({ kind: sel.kind, id: copy.id });
+    draw();
+    panel(sel.kind === 'note' || sel.kind === 'room');
+    hint('Copied. Drag the copy where you want it.');
+  }
+
+  // ---- more of the same, found by the AI ----
+
+  const kindOf = (item) => (sel.kind === 'line' ? item.kind : sel.kind);
+  const canMatch = (item) => !!onSimilar && ['room', 'column', 'item', 'door', 'window'].includes(kindOf(item));
+  const matchButton = (item) => (canMatch(item) ? '<button type="button" class="chip ai" data-do="similar">Find all like this with AI</button>' : '');
+
+  /** A close-up of one mark, for the AI to know what to look for. */
+  function closeUp(box) {
+    const image = sheet.querySelector('img');
+    const [iw, ih] = [image.naturalWidth, image.naturalHeight];
+    const room = Math.max(box.w * iw, box.h * ih) * 0.3 + 12;
+    const [x, y] = [Math.max(0, box.x * iw - room), Math.max(0, box.y * ih - room)];
+    const [w, h] = [Math.min(iw - x, box.w * iw + 2 * room), Math.min(ih - y, box.h * ih + 2 * room)];
+    const canvas = document.createElement('canvas');
+    const fit = Math.min(3, 640 / Math.max(w, h));
+    canvas.width = Math.max(1, Math.round(w * fit));
+    canvas.height = Math.max(1, Math.round(h * fit));
+    canvas.getContext('2d').drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+  }
+
+  /** The box round any mark; a door's takes in its swing. */
+  function boxOf(item) {
+    if (item.box) return item.box;
+    const [x, y] = [Math.min(item.x1, item.x2), Math.min(item.y1, item.y2)];
+    const spare = item.kind === 'door' ? Math.hypot(item.x2 - item.x1, (item.y2 - item.y1) / floor().aspect) : 0.006;
+    const at = { x: clamp(x - spare * 0.5), y: clamp(y - spare * floor().aspect * 0.5) };
+    return { ...at, w: Math.min(1 - at.x, Math.abs(item.x2 - item.x1) + spare), h: Math.min(1 - at.y, Math.abs(item.y2 - item.y1) + spare * floor().aspect) };
+  }
+
+  async function findSimilar(button) {
+    const item = selected();
+    const kind = sel.kind;
+    const source = JSON.parse(JSON.stringify(item));
+    const box = boxOf(item);
+    const label = { room: () => item.name + ' (' + item.type + ')', column: () => item.shape + ' column', item: () => ITEMS.find(([id]) => id === item.type)[1], line: () => NAMES[item.kind] }[kind]();
+    button.disabled = true;
+    button.textContent = 'AI is looking over the plan…';
+    hint('The AI is looking for everything like “' + label + '”. This takes a few seconds.');
+    let found;
+    try {
+      found = await onSimilar({ page: floor().page, kind: kindOf(item), label, box: Object.fromEntries(Object.entries(box).map(([key, n]) => [key, fine(n)])), sample: closeUp(box) });
+    } catch (err) {
+      if (!off.signal.aborted) { panel(); hint(err.message || 'The AI could not look this time. Please try again.'); }
+      return;
+    }
+    if (off.signal.aborted) return;
+    const before = snapshot();
+    const near = (l, m) => far(unit([(l.x1 + l.x2) / 2, (l.y1 + l.y2) / 2]), unit([(m.x1 + m.x2) / 2, (m.y1 + m.y2) / 2])) < 0.5 * perMetre();
+    const all = new Set(floor()[LISTS[kind]].filter((one) => one.id === source.id));
+    let added = 0;
+    for (const one of found) {
+      const known = kind === 'line'
+        ? [...floor().lines, ...readOpenings()].find((l) => l.kind === source.kind && near(l, one.line))
+        : floor()[LISTS[kind]].find((m) => m.box && overlap(m.box, one.box) > 0.4);
+      // Already marked: it only joins the selection.
+      if (known) { all.add(adopt(known)); continue; }
+      const copy = copyOf(kind, source);
+      added += 1;
+      if (kind === 'line') {
+        const { flip, ...ends } = one.line;
+        Object.assign(copy, ends);
+        if (flip) copy.flip = true; else delete copy.flip;
+      } else {
+        copy.box = one.box;
+        if (one.front && kind === 'item') copy.front = one.front;
+        measure(copy);
+      }
+      all.add(copy);
+    }
+    if (snapshot() !== before) remember(before);
+    const ids = [...all].map((one) => ({ kind, id: one.id }));
+    setTool('select');
+    if (ids.length > 1) { select(null); group = ids; }
+    draw();
+    panel();
+    hint(ids.length > 1 ? ids.length + ' are selected, ' + added + ' of them newly marked. Shift-click one to leave it out.' : 'The AI found nothing else like this on the plan.');
+  }
+
+  // ---- cutting ----
+
+  const corner = (room, points, except) => points.findIndex((p) => far(p, except) < 8 * k);
+  const roomsBySize = () => (sel && sel.kind === 'room' ? [selected()] : floor().rooms.filter((r) => r.box).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h));
+  const wallLines = () => (sel && sel.kind === 'line' ? [selected()] : sel ? [] : floor().lines).filter((l) => l.kind === 'wall' || l.kind === 'gap');
+  const endsOf = (l) => [unit([l.x1, l.y1]), unit([l.x2, l.y2])];
+
+  /** Put these stretches in place of a line; the first keeps its identity. */
+  function replaceLine(line, parts) {
+    const lines = floor().lines;
+    const made = parts.map(([a, b], i) => {
+      const [p, q] = [share(a), share(b)];
+      return { ...line, id: i ? newId('l') : line.id, x1: p[0], y1: p[1], x2: q[0], y2: q[1] };
+    });
+    lines.splice(lines.indexOf(line), 1, ...made);
+    return made;
+  }
+
+  /** A space of the same kind with an outline of its own, for a piece cut off another. */
+  function pieceOf(room, points) {
+    const piece = { ...JSON.parse(JSON.stringify(room)), id: newId('m'), name: freeName(room.name), question: '', doors: [], windows: [] };
+    floor().rooms.push(piece);
+    setOutline(piece, points);
+    return piece;
+  }
+  const areaIn = (points) => Math.abs(points.reduce((sum, [x, y], i) => { const [nx, ny] = points[(i + 1) % points.length]; return sum + x * ny - nx * y; }, 0)) / 2;
+
+  /** Cut what is under this point: a wall into two walls, a side of a block into two sides. */
+  function cutHere(p) {
+    let best = null;
+    for (const room of roomsBySize()) {
+      const points = pointsOf(room);
+      points.forEach((a, i) => {
+        const s = side(a, points[(i + 1) % points.length]);
+        const on = along(s, p);
+        if (on.t < 0 || on.t > s.length || Math.abs(on.off) > 12 * k || (best && Math.abs(on.off) >= best.off - 0.01)) return;
+        best = { room, points, i, off: Math.abs(on.off), at: onWall(s, on.t) };
+      });
+    }
+    if (best && corner(best.room, best.points, best.at) >= 0) best = null;
+    const spotOn = best ? best.at : p;
+    // Every wall standing there is cut as well, so each half can be pulled away with its wall.
+    const lines = (sel && sel.kind === 'line' ? [selected()] : floor().lines).filter((l) => {
+      if (l.kind !== 'wall' && l.kind !== 'gap') return false;
+      const s = side(...endsOf(l));
+      const on = along(s, spotOn);
+      return Math.abs(on.off) < 12 * k && on.t > 6 * k && on.t < s.length - 6 * k;
+    });
+    if (!best && !lines.length) { hint('Click on a wall or on the side of a block to cut it there.'); return; }
+    remember();
+    let last = null;
+    for (const line of lines) {
+      const s = side(...endsOf(line));
+      const on = onWall(s, along(s, spotOn).t);
+      last = replaceLine(line, [[s.a, on], [on, s.b]])[1];
+    }
+    if (best) {
+      setOutline(best.room, [...best.points.slice(0, best.i + 1), best.at, ...best.points.slice(best.i + 1)]);
+      select({ kind: 'room', id: best.room.id });
+      spot = corner(best.room, pointsOf(best.room), best.at);
+    } else select({ kind: 'line', id: last.id });
+    setTool('select');
+    panel();
+    hint(best ? 'Cut here. Pull either half by its middle handle, or drag the new corner.' : 'The wall is now two walls.');
+  }
+
+  /** Cut a block in two along a line drawn across it; with no block there, the walls it crosses. */
+  function cutAcross(a, b) {
+    for (const room of roomsBySize()) {
+      const pieces = cutInTwo(pointsOf(room), a, b).sort((p, q) => areaIn(q) - areaIn(p));
+      if (pieces.length < 2) continue;
+      remember();
+      const others = pieces.slice(1).map((points) => pieceOf(room, points));
+      setOutline(room, pieces[0]);
+      select({ kind: 'room', id: others[0].id });
+      setTool('select');
+      panel();
+      hint('Cut. The smaller piece is selected: press Delete to remove it, or give it a name.');
+      return;
+    }
+    const across = side(a, b);
+    const crossed = wallLines().flatMap((line) => {
+      const s = side(...endsOf(line));
+      const [p, q] = [along(across, s.a), along(across, s.b)];
+      if ((p.off >= 0) === (q.off >= 0)) return [];
+      const r = p.off / (p.off - q.off);
+      const t = p.t + (q.t - p.t) * r;
+      return t < 0 || t > across.length ? [] : [[line, s, onWall(s, s.length * r)]];
+    });
+    if (!crossed.length) { draw(); hint('Start outside the block and drag right across it, to the other side.'); return; }
+    remember();
+    for (const [line, s, at] of crossed) replaceLine(line, [[s.a, at], [at, s.b]]);
+    setTool('select');
+    panel();
+    hint(crossed.length > 1 ? crossed.length + ' walls were cut.' : 'The wall is now two walls.');
+  }
+
+  /** Remove the part of a block, or of the walls, that lies in a box. */
+  function trimBox(from, to) {
+    const box = [Math.min(from[0], to[0]), Math.min(from[1], to[1]), Math.max(from[0], to[0]), Math.max(from[1], to[1])];
+    let why = 'There is nothing to cut out there.';
+    for (const room of roomsBySize()) {
+      const points = pointsOf(room);
+      const left = cutOut(points, box);
+      if (!left) { why = 'Start the box outside the block, so that it takes in part of its edge.'; continue; }
+      if (!left.pieces.length) { why = 'That is the whole block. Select it and press Delete to remove it.'; continue; }
+      if (!left.edges.length) continue;
+      remember();
+      // Walls drawn along the part that goes are cut with it, and new ones close the gap.
+      const sides = sidesOf(points);
+      let walled = false;
+      for (const line of floor().lines.filter((l) => l.kind !== 'dim')) {
+        const [a, b] = endsOf(line);
+        const s = side(a, b);
+        const there = sides.some((e) => Math.abs(e.dir[0] * s.dir[0] + e.dir[1] * s.dir[1]) > 0.94 && [a, b].every((p) => Math.abs(along(e, p).off) < 0.25 * perMetre()));
+        if (!there) continue;
+        const parts = lineOutside(a, b, box);
+        const kept = parts.reduce((n, [p, q]) => n + far(p, q), 0);
+        if (kept > s.length - 1) continue;
+        if (line.kind === 'wall') { walled = true; replaceLine(line, parts); } else if (kept < s.length / 2) replaceLine(line, []);
+      }
+      if (walled) for (const [a, b] of left.edges) { const [p, q] = [share(a), share(b)]; floor().lines.push({ id: newId('l'), kind: 'wall', x1: p[0], y1: p[1], x2: q[0], y2: q[1] }); }
+      const pieces = left.pieces.sort((p, q) => areaIn(q) - areaIn(p));
+      pieces.slice(1).forEach((rest) => pieceOf(room, rest));
+      setOutline(room, pieces[0]);
+      select({ kind: 'room', id: room.id });
+      setTool('select');
+      panel();
+      hint('Cut out. Pull any corner or side to adjust it.');
+      return;
+    }
+    const cut = wallLines().map((line) => [line, lineOutside(...endsOf(line), box)]).filter(([line, parts]) => parts.reduce((n, [p, q]) => n + far(p, q), 0) < far(...endsOf(line)) - 1);
+    if (!cut.length) { draw(); hint(why); return; }
+    remember();
+    for (const [line, parts] of cut) replaceLine(line, parts);
+    if (sel && !selected()) select(null);
+    setTool('select');
+    panel();
+    hint('That stretch of wall is gone.');
+  }
+
+  function removeCorner(i) {
+    const room = selected();
+    const points = pointsOf(room);
+    if (points.length < 4) { hint('A shape needs at least three corners.'); return; }
+    remember();
+    setOutline(room, points.filter((_, n) => n !== i));
+    spot = null;
+    draw();
+    panel();
+  }
+
+  /** The walls as they stand, to be taken along while a side is pushed. */
+  const holdWalls = () => floor().lines.filter((l) => l.kind !== 'dim').map((line) => ({ line, ends: endsOf(line) }));
+
+  /** Walls, doors and windows on a pushed side go with it, and walls that meet it reach after it. */
+  function carryWalls(held, pushes) {
+    const near = 0.25 * perMetre();
+    const shift = held.map(() => [[0, 0], [0, 0]]);
+    let carried = false;
+    for (const { s, by } of pushes) {
+      const state = held.map(({ line, ends }) => {
+        const dir = side(...ends).dir;
+        const on = ends.map((p) => { const at = along(s, p); return Math.abs(at.off) < near && at.t > -near && at.t < s.length + near; });
+        const runs = Math.abs(dir[0] * s.dir[0] + dir[1] * s.dir[1]) > 0.94;
+        return { on, whole: runs && on[0] && on[1], meets: !runs && line.kind === 'wall' };
+      });
+      if (!state.some((one, i) => one.whole && held[i].line.kind === 'wall')) continue;
+      carried = true;
+      state.forEach(({ on, whole, meets }, i) => on.forEach((yes, e) => {
+        if (!yes || !(whole || meets)) return;
+        shift[i][e][0] -= s.dir[1] * by;
+        shift[i][e][1] += s.dir[0] * by;
+      }));
+    }
+    held.forEach(({ line, ends }, i) => {
+      const [p, q] = ends.map((end, e) => share([end[0] + shift[i][e][0], end[1] + shift[i][e][1]]));
+      Object.assign(line, { x1: p[0], y1: p[1], x2: q[0], y2: q[1] });
+    });
+    return carried;
+  }
+
   function finishPen() {
     if (!pen) return;
-    const { kind, points, room } = pen;
+    const { kind, points, room, arrow } = pen;
     pen = null;
     if (kind === 'shape' && points.length > 2) {
       remember();
@@ -483,7 +901,8 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       const target = floor().rooms.find((r) => r.id === room);
       if (target) {
         remember();
-        target.stairs = { flow: (target.stairs && target.stairs.flow) || 'up', path: points.map((p) => within(target.box, p).map((n) => clamp(n))) };
+        if (!target.stairs) startStairs(target);
+        arrowsOf(target.stairs)[arrow].path = points.map((p) => within(target.box, p).map((n) => clamp(n)));
       }
     }
     setTool('select');
@@ -513,7 +932,29 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       hint();
       return;
     }
-    if (tool === 'select') return grab(e, from);
+    if (tool === 'select') {
+      // The marks are drawn anew at every press, so the browser itself never sees a double-click on one.
+      const twice = pressed && e.timeStamp - pressed.time < 400 && far(from, pressed.at) < 6 * k;
+      pressed = twice ? null : { time: e.timeStamp, at: from };
+      if (twice && sel && sel.kind === 'room') {
+        const i = pointsOf(selected()).findIndex((q) => far(from, q) < 10 * k);
+        if (i >= 0) removeCorner(i); else cutHere(from);
+        return undefined;
+      }
+      return grab(e, from);
+    }
+    if (tool === 'cut' || tool === 'trim') {
+      const cutting = tool;
+      follow(e, (to) => {
+        ghost = cutting === 'cut' ? [from, to] : null;
+        draw();
+        if (cutting === 'trim') add('rect', { x: Math.min(from[0], to[0]), y: Math.min(from[1], to[1]), width: Math.abs(to[0] - from[0]), height: Math.abs(to[1] - from[1]), stroke: '#d23c3c', 'stroke-width': 2 * k, fill: '#d23c3c33', 'stroke-dasharray': `${6 * k} ${4 * k}` });
+      }, (to, moved) => {
+        ghost = null;
+        if (cutting === 'trim') { if (moved) trimBox(from, to); else hint(); } else if (moved) cutAcross(from, to); else cutHere(from);
+      });
+      return;
+    }
     const making = tool;
     follow(e, (to) => {
       ghost = LINE_TOOLS.includes(making) || making === 'text' ? [from, making === 'wall' || making === 'gap' ? straighten(from, to) : to] : null;
@@ -562,6 +1003,8 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     const before = snapshot();
     let item = null;
     let move = null;
+    /** What is left to do once the drag is over. */
+    let settle = () => {};
     if (e.target.classList.contains('ed-handle')) {
       item = selected();
       const start = JSON.parse(JSON.stringify(item));
@@ -569,16 +1012,51 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
         const [cx, cy] = data.corner.split('').map(Number);
         const fixed = [start.box.x + (1 - cx) * start.box.w, start.box.y + (1 - cy) * start.box.h];
         move = (to) => {
-          const w = Math.max(0.005, cx ? to[0] / W - fixed[0] : fixed[0] - to[0] / W);
-          const h = Math.max(0.005, cy ? to[1] / H - fixed[1] : fixed[1] - to[1] / H);
+          const [px, py] = [start.box.x + cx * start.box.w + (to[0] - from[0]) / W, start.box.y + cy * start.box.h + (to[1] - from[1]) / H].map((n) => clamp(n));
+          const w = Math.max(0.005, cx ? px - fixed[0] : fixed[0] - px);
+          const h = Math.max(0.005, cy ? py - fixed[1] : fixed[1] - py);
           item.box = { x: cx ? fixed[0] : fixed[0] - w, y: cy ? fixed[1] : fixed[1] - h, w, h };
           measure(item);
         };
       } else if (data.vertex) {
         const points = pointsOf(start);
-        move = (to) => { points[Number(data.vertex)] = to; setOutline(item, points); };
+        const i = Number(data.vertex);
+        const held = holdWalls();
+        const sides = [side(points[(i - 1 + points.length) % points.length], points[i]), side(points[i], points[(i + 1) % points.length])];
+        spot = i;
+        if (ui.corners !== 'free' && isSquareCorner(points, i)) {
+          move = (to) => {
+            setOutline(item, pullCorner(points, i, to));
+            carryWalls(held, sides.map((s) => ({ s, by: along(s, to).off })));
+            spot = null;
+          };
+        } else move = (to) => setOutline(item, points.map((p, n) => (n === i ? to : p)));
+      } else if (data.side) {
+        const points = pointsOf(start);
+        const i = Number(data.side);
+        const j = (i + 1) % points.length;
+        const s = side(points[i], points[j]);
+        const held = holdWalls();
+        let now = points;
+        let carried = false;
+        spot = null;
+        move = (to) => {
+          const by = along(s, to).off - along(s, from).off;
+          now = pushSide(points, i, by);
+          setOutline(item, now);
+          carried = carryWalls(held, [{ s, by }]);
+          settle = () => {
+            if (!carried || Math.abs(by) < 2 * k) return;
+            // Where the side was pulled away from the rest of its wall, a wall closes the step.
+            for (const p of [points[i], points[j]]) {
+              if (!now.some((q) => far(p, q) < 0.01)) continue;
+              const [a, b] = [share(p), share([p[0] - s.dir[1] * by, p[1] + s.dir[0] * by])];
+              floor().lines.push({ id: newId('l'), kind: 'wall', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+            }
+          };
+        };
       } else if (data.stepPoint) {
-        move = (to) => { item.stairs.path[Number(data.stepPoint)] = within(item.box, to).map((n) => clamp(n)); };
+        move = (to) => { arrowsOf(item.stairs)[Number(data.arrow)].path[Number(data.stepPoint)] = within(item.box, to).map((n) => clamp(n)); };
       } else if (data.tip) move = (to) => { item.to = share(to); };
       else if (data.end) {
         move = (to) => {
@@ -594,6 +1072,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     } else {
       const g = e.target.closest('.ed-item');
       if (!g) { select(null); draw(); panel(); return; }
+      if (e.shiftKey) { together(g); return; }
       if (g.dataset.line) {
         let line = floor().lines.find((l) => l.id === g.dataset.line);
         if (!line) line = adopt(readOpenings().find((l) => l.id === g.dataset.line));
@@ -633,7 +1112,21 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     }
     draw();
     panel();
-    follow(e, (to) => { move(to); draw(); }, (to, moved) => { if (moved || snapshot() !== before) remember(before); draw(); panel(); });
+    follow(e, (to) => { move(to); draw(); }, (to, moved) => { if (moved) settle(); if (moved || snapshot() !== before) remember(before); draw(); panel(); });
+  }
+
+  /** Shift-click: take one more mark of the same kind into the selection, or leave it out. */
+  function together(g) {
+    const kind = Object.keys(LISTS).find((name) => g.dataset[name === 'item' ? 'piece' : name]);
+    let id = g.dataset[kind === 'item' ? 'piece' : kind];
+    if (kind === 'line' && !floor().lines.some((l) => l.id === id)) { remember(); id = adopt(readOpenings().find((l) => l.id === id)).id; }
+    const now = group.length ? group : [sel].filter(Boolean);
+    const same = now.filter((one) => one.kind === kind);
+    const next = same.some((one) => one.id === id) ? same.filter((one) => one.id !== id) : [...same, { kind, id }];
+    select(next.length === 1 ? next[0] : null);
+    if (next.length > 1) group = next;
+    draw();
+    panel();
   }
 
   // ---- tools, hints and the panel beside the drawing ----
@@ -657,18 +1150,26 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   function setUnit() { $('edUnit').textContent = ui.unit === 'm' ? 'Metres' : 'Feet'; }
 
   const field = (label, input) => '<label class="field">' + label + input + '</label>';
-  const chips = (key, list, chosen) => '<div class="chip-row">' + list.map(([value, label]) => '<button type="button" class="chip ' + (value === chosen ? 'selected' : '') + '" data-set="' + key + '" data-value="' + value + '">' + label + '</button>').join('') + '</div>';
+  const chips = (key, list, chosen, arrow = 0) => '<div class="chip-row">' + list.map(([value, label]) => '<button type="button" class="chip ' + (value === chosen ? 'selected' : '') + '" data-set="' + key + '" data-arrow="' + arrow + '" data-value="' + value + '">' + label + '</button>').join('') + '</div>';
 
   function roomPanel(room) {
-    const stairs = room.type === 'staircase' ? '<p class="mono q">STAIRS GO</p>' + chips('flow', [['up', '↑ Up from here'], ['down', '↓ Down from here']], room.stairs && room.stairs.flow) +
-      '<div class="chip-row"><button type="button" class="chip" data-do="reverse">Turn arrow round</button><button type="button" class="chip" data-do="path">Draw the walking line</button></div>' : '';
+    // A staircase nobody drew an arrow in yet still asks which way it goes.
+    const arrows = room.stairs ? arrowsOf(room.stairs) : [{}];
+    const stairs = room.type === 'staircase' ? arrows.map((arrow, n) => '<div class="ed-arrow"><p class="mono q">STAIRS GO' + (arrows.length > 1 ? ' · ARROW ' + (n + 1) : '') + '</p>' + chips('flow', [['up', '↑ Up from here'], ['down', '↓ Down from here']], arrow.flow, n) +
+      '<div class="chip-row"><button type="button" class="chip" data-do="reverse" data-arrow="' + n + '">Turn arrow round</button><button type="button" class="chip" data-do="path" data-arrow="' + n + '">Draw the walking line</button>' +
+      (arrows.length > 1 ? '<button type="button" class="chip" data-do="dropArrow" data-arrow="' + n + '">Delete arrow</button>' : '') + '</div></div>').join('') +
+      (arrows.length < MAX_ARROWS ? '<div class="chip-row"><button type="button" class="chip" data-do="addArrow">+ Add another arrow</button></div>' : '') +
+      '<p class="mono q">IN THE MIDDLE OF THE STAIRS</p>' + chips('middle', [['hall', 'Hall / landing'], ['open', 'Nothing, open']], room.stairs && room.stairs.middle) +
+      (room.stairs && room.stairs.middle ? '' : '<p class="ask">Choose what is between the stairs, so the 3D is built right.</p>') : '';
+    const shape = '<p class="mono q">SHAPE: PULL A CORNER OR A SIDE</p>' + chips('corners', [['square', 'Keep corners square'], ['free', 'Move one corner freely']], ui.corners || 'square') +
+      (spot !== null ? '<div class="chip-row"><button type="button" class="chip" data-do="corner">Remove this corner</button></div>' : '');
     return (room.question ? '<p class="ask"><b>AI asks:</b> ' + esc(room.question) + '</p>' : '') +
       field('Name', '<input data-edit="name" maxlength="80" value="' + esc(room.name) + '">') +
       field('What is it', '<select data-edit="type">' + types.map((t) => '<option' + (t === room.type ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>') +
       field('Real width: corrects the scale of the whole floor', '<input data-edit="width" value="' + esc(showLength(room.w, ui.unit)) + '">') +
-      '<p class="picked">' + esc(showLength(room.w, ui.unit) + ' × ' + showLength(room.d, ui.unit)) + '</p>' + stairs +
+      '<p class="picked">' + esc(showLength(room.w, ui.unit) + ' × ' + showLength(room.d, ui.unit)) + '</p>' + stairs + shape +
       '<p class="mono q">WALLS AROUND IT</p>' + chips('walls', [['auto', 'Usual'], ['yes', 'Yes'], ['no', 'None']], room.walls === undefined ? 'auto' : room.walls ? 'yes' : 'no') +
-      '<div class="row-actions">' + (room.question ? '<button type="button" class="chip" data-do="resolve">Answered ✓</button>' : '') + '<button type="button" class="chip" data-do="remove">Delete block</button></div>';
+      '<div class="row-actions">' + (room.question ? '<button type="button" class="chip" data-do="resolve">Answered ✓</button>' : '') + matchButton(room) + '<button type="button" class="chip" data-do="copy">Duplicate</button><button type="button" class="chip" data-do="remove">Delete block</button></div>';
   }
 
   function linePanel(line) {
@@ -677,38 +1178,50 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       (line.kind === 'dim' ? field('Length written on the plan: sets the scale of the whole floor', '<input data-edit="length" value="' + esc(showLength(long, ui.unit)) + '">') : '<p class="picked">' + esc(showLength(long, ui.unit)) + ' long</p>') +
       (['door', 'window', 'gap'].includes(line.kind) && !isSeated(line) ? '<p class="ask">This is not on a wall, so it will not show in 3D. Drag it onto one.</p>' : '') +
       (line.kind === 'door' ? '<label class="tick"><input type="checkbox" data-edit="entrance"' + (line.entrance ? ' checked' : '') + '> This is the main entrance</label><div class="chip-row"><button type="button" class="chip" data-do="hinge">Hinge on the other side</button><button type="button" class="chip" data-do="swing">Open the other way</button></div>' : '') +
-      '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete</button></div>';
+      '<div class="row-actions">' + matchButton(line) + '<button type="button" class="chip" data-do="copy">Duplicate</button><button type="button" class="chip" data-do="remove">Delete</button></div>';
   }
 
   function notePanel(note) {
     return field('Text', '<textarea rows="2" maxlength="300" data-edit="text">' + esc(note.text) + '</textarea>') +
       '<p class="mono q">SIZE</p>' + chips('size', [['12', 'Small'], ['16', 'Medium'], ['24', 'Large']], String(note.size)) +
-      '<div class="row-actions"><button type="button" class="chip" data-do="arrow">' + (note.to ? 'Remove arrow' : 'Add an arrow') + '</button><button type="button" class="chip" data-do="remove">Delete text</button></div>';
+      '<div class="row-actions"><button type="button" class="chip" data-do="arrow">' + (note.to ? 'Remove arrow' : 'Add an arrow') + '</button><button type="button" class="chip" data-do="copy">Duplicate</button><button type="button" class="chip" data-do="remove">Delete text</button></div>';
   }
 
   function columnPanel(column) {
     return '<b>Column</b><p class="picked">' + esc(showLength(column.w, ui.unit) + ' × ' + showLength(column.d, ui.unit)) + '</p>' +
       chips('shape', [['square', 'Square'], ['rect', 'Rectangle'], ['circular', 'Round']], column.shape) +
-      '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete column</button></div>';
+      '<div class="row-actions">' + matchButton(column) + '<button type="button" class="chip" data-do="copy">Duplicate</button><button type="button" class="chip" data-do="remove">Delete column</button></div>';
   }
 
   function itemPanel(piece) {
     return field('What is it', '<select data-edit="piece">' + ITEMS.map(([id, label]) => '<option value="' + id + '"' + (id === piece.type ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>') +
       '<p class="picked">' + esc(showLength(piece.w, ui.unit) + ' × ' + showLength(piece.d, ui.unit)) + '</p>' +
       '<p class="mono q">ITS FRONT FACES</p>' + chips('front', [['N', '↑'], ['E', '→'], ['S', '↓'], ['W', '←']], piece.front) +
-      '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete furniture</button></div>';
+      '<div class="row-actions">' + matchButton(piece) + '<button type="button" class="chip" data-do="copy">Duplicate</button><button type="button" class="chip" data-do="remove">Delete furniture</button></div>';
+  }
+
+  /** What can be done to everything selected at once. */
+  function groupPanel() {
+    const { kind } = group[0];
+    const items = grouped();
+    const same = (key) => (items.every((item) => item[key] === items[0][key]) ? items[0][key] : '');
+    const pick = (key, list) => field('Make all of them', '<select data-edit="' + key + '"><option value="">' + (same('type') ? '' : 'Different kinds') + '</option>' + list.map(([id, label]) => '<option value="' + id + '"' + (id === same('type') ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>');
+    return '<b>' + items.length + ' selected</b><p class="picked">Shift-click a mark to add it or leave it out.</p>' +
+      (kind === 'room' ? pick('allTypes', types.map((t) => [t, t])) : kind === 'item' ? pick('allTypes', ITEMS) : '') +
+      (kind === 'column' ? chips('allShapes', [['square', 'Square'], ['rect', 'Rectangle'], ['circular', 'Round']], same('shape')) : '') +
+      '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete all ' + items.length + '</button></div>';
   }
 
   function panel(write) {
     const f = floor();
     const item = selected();
-    const body = item && { room: roomPanel, line: linePanel, note: notePanel, column: columnPanel, item: itemPanel }[sel.kind](item);
+    const body = group.length ? groupPanel() : item && { room: roomPanel, line: linePanel, note: notePanel, column: columnPanel, item: itemPanel }[sel.kind](item);
     $('side').innerHTML = (f.scaleSet === false ? '<p class="ask"><b>Set the scale first.</b> Choose Dimension, drag along any length written on the plan, and type it. Sizes are a guess until then.</p>' : '') +
       (f.entranceQuestion ? '<p class="ask"><b>AI asks:</b> ' + esc(f.entranceQuestion) + '</p>' : '') +
       (!body && f.unsure && f.unsure.length ? '<p class="ask"><b>AI is not sure about:</b><br>' + f.unsure.map(esc).join('<br>') + '</p>' : '') +
       (body ? '<div class="edit">' + body + '</div>' : field('Name of this floor', '<input data-edit="floorName" maxlength="80" value="' + esc(f.name) + '">')) +
       '<div class="legend-list">' + f.rooms.slice().sort((a, b) => (b.question ? 1 : 0) - (a.question ? 1 : 0))
-        .map((r) => '<button type="button" class="legend ' + (sel && r.id === sel.id ? 'on' : '') + '" data-pick="' + esc(r.id) + '"><i style="background:' + r.color + '"></i>' + (r.question ? '? ' : '') + esc(r.name) + '<small>' + esc(showLength(r.w, ui.unit) + ' × ' + showLength(r.d, ui.unit)) + '</small></button>').join('') + '</div>';
+        .map((r) => '<button type="button" class="legend ' + (isOn('room', r.id) ? 'on' : '') + '" data-pick="' + esc(r.id) + '"><i style="background:' + r.color + '"></i>' + (r.question ? '? ' : '') + esc(r.name) + '<small>' + esc(showLength(r.w, ui.unit) + ' × ' + showLength(r.d, ui.unit)) + '</small></button>').join('') + '</div>';
     if ((item && item.color) || colour) $('edColour').value = (item && item.color) || colour;
     $('edUndo').disabled = !undo.length;
     $('edRedo').disabled = !redo.length;
@@ -751,6 +1264,14 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       panel();
       return;
     }
+    if (key === 'allTypes') {
+      if (!input.value) return;
+      remember();
+      grouped().forEach((one) => { if (group[0].kind === 'room') changeType(one, input.value); else one.type = input.value; });
+      draw();
+      panel();
+      return;
+    }
     if (key === 'width' || key === 'length') {
       const real = readLength(input.value, ui.unit);
       const now = key === 'width' ? item.box && item.box.w * floor().scale : length(unit([item.x1, item.y1]), unit([item.x2, item.y2]));
@@ -771,7 +1292,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       if (!value) { panel(); return; }
       remember();
       if (key === 'type') changeType(item, value);
-      else item[key] = value;
+      else item[key] = key === 'name' ? freeName(value, item) : value;
       const guess = key === 'name' && item.type === 'other' && WORDS.find(([words]) => words.test(value));
       if (guess) changeType(item, guess[1]);
     }
@@ -782,10 +1303,15 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   function act(button) {
     const item = selected();
     const { do: job, set, value } = button.dataset;
+    const arrow = Number(button.dataset.arrow) || 0;
     if (job === 'remove') { removeSelected(); return; }
+    if (job === 'copy') { duplicate(); return; }
+    if (job === 'similar') { findSimilar(button); return; }
+    if (job === 'corner') { removeCorner(spot); return; }
+    if (set === 'corners') { ui.corners = value; panel(); return; }
     if (job === 'path') {
       tool = 'select';
-      pen = { kind: 'path', room: item.id, points: [], at: null };
+      pen = { kind: 'path', room: item.id, arrow, points: [], at: null };
       svg.classList.add('drawing');
       hint();
       draw();
@@ -793,12 +1319,20 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     }
     remember();
     if (job === 'resolve') item.question = '';
-    if (job === 'reverse') { if (!item.stairs) startStairs(item); item.stairs.path.reverse(); }
+    if (item && item.type === 'staircase' && !item.stairs) startStairs(item);
+    if (job === 'reverse') arrowsOf(item.stairs)[arrow].path.reverse();
+    if (job === 'addArrow') addArrow(item);
+    if (job === 'dropArrow') {
+      const [first, ...more] = arrowsOf(item.stairs).filter((_, n) => n !== arrow);
+      item.stairs = { ...item.stairs, flow: first.flow, path: first.path, more };
+    }
+    if (set === 'middle') item.stairs.middle = value;
+    if (set === 'allShapes') grouped().forEach((column) => { column.shape = value; });
     if (job === 'swing') item.flip = !item.flip;
     // Swapping the ends moves the hinge; flipping as well keeps it opening to the same side.
     if (job === 'hinge') Object.assign(item, { x1: item.x2, y1: item.y2, x2: item.x1, y2: item.y1, flip: !item.flip });
     if (job === 'arrow') item.to = item.to ? null : share([X(item.x) + 90, Y(item.y) + 60]);
-    if (set === 'flow') { if (!item.stairs) startStairs(item); item.stairs.flow = value; }
+    if (set === 'flow') arrowsOf(item.stairs)[arrow].flow = value;
     if (set === 'walls') { if (value === 'auto') delete item.walls; else item.walls = value === 'yes'; }
     if (set === 'size') item.size = Number(value);
     if (set === 'shape') item.shape = value;
@@ -838,6 +1372,12 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   $('side').addEventListener('change', (e) => { if (e.target.dataset.edit) edit(e.target); }, listen);
   $('side').addEventListener('input', (e) => { if (e.target.dataset.edit === 'text') type(e.target); }, listen);
   $('edColour').addEventListener('change', (e) => {
+    if (group.length && group[0].kind === 'room') {
+      remember();
+      grouped().forEach((one) => { one.color = e.target.value; });
+      draw();
+      return;
+    }
     const item = selected();
     // With nothing selected it is the colour of what is drawn next.
     if (!item || !['room', 'note'].includes(sel.kind)) { colour = e.target.value; return; }
@@ -863,7 +1403,8 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   window.addEventListener('keydown', (e) => {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) travel(redo, undo); else travel(undo, redo); }
-    else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected()) { e.preventDefault(); removeSelected(); } }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { if (selected()) { e.preventDefault(); duplicate(); } }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected() || group.length) { e.preventDefault(); removeSelected(); } }
     else if (e.key === 'Escape') setTool('select');
     else if (e.key === 'Enter' && pen) finishPen();
   }, listen);

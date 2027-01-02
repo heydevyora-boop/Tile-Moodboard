@@ -14,10 +14,11 @@ import { Reflector } from './vendor/three/Reflector.js';
 import { GLTFExporter } from './vendor/three/exporters/GLTFExporter.js';
 import { EffectComposer } from './vendor/three/postprocessing/EffectComposer.js';
 import { RenderPass } from './vendor/three/postprocessing/RenderPass.js';
+import { FullScreenQuad } from './vendor/three/postprocessing/Pass.js';
 import { GTAOPass } from './vendor/three/postprocessing/GTAOPass.js';
 import { OutputPass } from './vendor/three/postprocessing/OutputPass.js';
 import {
-  REACH, along, cornersOf, fill, floorGrid, holesOn, innerRect, inside, openingsOf, outline, rectsOf, side as sideBetween,
+  REACH, along, arrowsOf, cornersOf, fill, floorGrid, holesOn, innerRect, inside, openingsOf, outline, rectsOf, side as sideBetween,
   sidesOf, spanOn, straightPath, walkRoute, wallNetwork,
 } from './floorplan-geometry.js';
 import { createFurniture, createMaterials, dice, merged, skyTexture } from './floorplan-furniture.js';
@@ -29,9 +30,23 @@ const NO_VISIT = new Set(['staircase', 'lift', 'furniture', 'balcony', 'parking'
 const EYE = 1.6;
 const RISER = 0.17;
 const DOOR_HEIGHT = 2.1;
+const SUN_FROM = new THREE.Vector3(-0.609, 0.574, 0.548);
 const COLUMN_SHAPES = ['square', 'rect', 'circular'];
 /** Metres a second on the guided walk. */
-const PACE = 1.25;
+const PACE = 1.8;
+/** A 32 mm lens from above and an 18 mm one indoors, as the kit films it. */
+const ABOVE_FOV = 35;
+const WALK_FOV = 59;
+
+// The film look the walkthrough kit renders with: AgX, medium high contrast, turned about mid grey.
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+  'color = agxDefaultContrastApprox( color );',
+  `color = agxDefaultContrastApprox( clamp( ( color - 0.606 ) * 1.2 + 0.606, 0.0, 1.0 ) );
+	color = max( vec3( 0.0 ), mix( vec3( dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ) ), color, 1.28 ) );`,
+);
+/** How far the eye opens outdoors and under the ceiling. */
+const DAY = 1.05;
+const LAMPS = 1.2;
 
 const flat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
 let shared = null;
@@ -76,11 +91,21 @@ const POLISHED = {
     }`,
 };
 
-export function createViewer(host, { layout, tiles, textureUrl }) {
+/** Tile pictures in a page: one that does not load tries the plan's own copy, and then says it has none. */
+export function mendPictures(host, planUrl) {
+  host.addEventListener('error', (e) => {
+    const image = e.target;
+    if (!image.dataset || !image.dataset.tilePic) return;
+    if (!image.dataset.tried) { image.dataset.tried = '1'; image.src = planUrl(image.dataset.tilePic); return; }
+    image.replaceWith(Object.assign(document.createElement('span'), { className: 'nopic', textContent: 'No picture' }));
+  }, true);
+}
+
+export function createViewer(host, { layout, tiles, textureUrl, onMissing = () => {} }) {
   const { M, furniture, sky } = kit();
   // The drawing buffer is kept so a view can be saved for the photo render.
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.AgXToneMapping;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -92,11 +117,12 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   // Colour grading: exposure is the renderer's own tone-mapping control;
   // contrast/saturation/brightness are a CSS filter on the canvas.
   const clamp01 = (n, lo, hi, fallback) => { const v = Number(n); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback; };
-  const grading = { exposure: 0.95, contrast: 1, saturation: 1, brightness: 1 };
+  const grading = { exposure: 1, contrast: 1, saturation: 1, brightness: 1 };
+  let eye = DAY;
   function cssFilter() { return `contrast(${grading.contrast}) saturate(${grading.saturation}) brightness(${grading.brightness})`; }
   function applyGrading() {
     stale = true;
-    renderer.toneMappingExposure = grading.exposure;
+    renderer.toneMappingExposure = grading.exposure * eye;
     renderer.domElement.style.filter = cssFilter();
   }
 
@@ -107,8 +133,8 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   /** Open-air light, near white: the blue of the sky itself would tint every wall in shade. */
   const daylight = (() => {
     const around = new THREE.Scene();
-    around.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), tone(0.68, 0.7, 0.74)));
-    around.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), tone(0.36, 0.34, 0.29)));
+    around.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), tone(0.66, 0.76, 0.95)));
+    around.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), tone(0.3, 0.32, 0.25)));
     return pmrem.fromScene(around, 0.03).texture;
   })();
   /** What light bounces around indoors: pale walls and floor under a timber ceiling. */
@@ -130,13 +156,13 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   ground.receiveShadow = true;
   const trees = new THREE.Group();
   scene.add(ground, trees);
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 600);
+  const camera = new THREE.PerspectiveCamera(ABOVE_FOV, 1, 0.1, 600);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.autoRotateSpeed = 1.2;
 
-  const skylight = new THREE.HemisphereLight('#fff6ea', '#b8a98c', 0.25);
-  const sun = new THREE.DirectionalLight('#ffe9c4', 3.6);
+  const skylight = new THREE.HemisphereLight('#eef4ff', '#b8a98c', 0.25);
+  const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1, 0.94, 0.83, THREE.LinearSRGBColorSpace), 5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(4096, 4096);
   sun.shadow.bias = -0.0003;
@@ -179,12 +205,67 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     if (fine) { fine = false; if (polished) polished.visible = false; stale = true; } else if (ratio > 0.6) { renderer.setPixelRatio(ratio > 1 ? 1 : 0.6); resize(); }
   }
   function redrawShadows() { renderer.shadowMap.needsUpdate = true; stale = true; }
+
+  // Once the camera rests, the same view is drawn again and again with the sun and
+  // the lamps each time a little beside themselves, and all of it averaged: shadows
+  // grow soft with distance and edges smooth, as in a rendered picture.
+  const SOFT = 32;
+  const sum = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  const paint = (extra) => new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { picture: { value: null }, part: { value: 1 } },
+    vertexShader: 'varying vec2 at; void main() { at = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+    fragmentShader: 'uniform sampler2D picture; uniform float part; varying vec2 at; void main() { gl_FragColor = vec4( texture2D( picture, at ).rgb, part ); }',
+    depthTest: false, depthWrite: false, ...extra,
+  }));
+  const adding = paint({ transparent: true });
+  const showing = paint({});
+  let soft = SOFT;
+  let softAt = 0;
+  /** Evenly spread numbers, 0..1, however many are taken. */
+  const spread = (i, base) => { let [f, n] = [1, 0]; for (let k = i + 1; k > 0; k = Math.floor(k / base)) { f /= base; n += f * (k % base); } return n; };
+  function soften() {
+    const now = performance.now();
+    // A machine this slow keeps the picture it has.
+    if (soft && now - softAt > 250) { soft = SOFT; return; }
+    softAt = now;
+    const { width, height } = renderer.domElement;
+    if (sum.width !== width || sum.height !== height) sum.setSize(width, height);
+    const around = Math.PI * 2 * spread(soft, 3);
+    const out = Math.sqrt(spread(soft, 2));
+    const [dx, dy] = [Math.cos(around) * out, Math.sin(around) * out];
+    const lights = [sun, ...(indoors.visible ? lamps : [])].map((light) => [light, light.position.clone()]);
+    const wide = sun.position.distanceTo(sun.target.position) * 0.03;
+    sun.position.add(new THREE.Vector3(dx * 0.67, 0, dx * 0.74).multiplyScalar(wide)).setY(sun.position.y + dy * wide);
+    for (const [lamp] of lights.slice(1)) lamp.position.add(new THREE.Vector3(dx * 0.16, 0, dy * 0.16));
+    renderer.shadowMap.needsUpdate = true;
+    camera.setViewOffset(width, height, spread(soft, 5) - 0.5, spread(soft, 7) - 0.5, width, height);
+    composer.renderToScreen = false;
+    composer.render();
+    composer.renderToScreen = true;
+    camera.clearViewOffset();
+    for (const [light, place] of lights) light.position.copy(place);
+    adding.material.uniforms.picture.value = composer.readBuffer.texture;
+    adding.material.uniforms.part.value = 1 / (soft + 1);
+    renderer.autoClear = false;
+    renderer.setRenderTarget(sum);
+    adding.render(renderer);
+    renderer.setRenderTarget(null);
+    showing.material.uniforms.picture.value = sum.texture;
+    showing.render(renderer);
+    renderer.autoClear = true;
+    soft += 1;
+  }
   applyGrading();
   const signs = new THREE.Scene();
   function draw() {
-    if (!changed()) return;
-    keepUp();
-    if (fine) composer.render(); else renderer.render(scene, camera);
+    if (changed()) {
+      // The averaging left the shadows of its last round behind.
+      if (soft) renderer.shadowMap.needsUpdate = true;
+      soft = 0;
+      keepUp();
+      if (fine) composer.render(); else renderer.render(scene, camera);
+    } else if (fine && soft < SOFT) soften();
+    else return;
     if (!signs.children.length || indoors.visible || tour) return;
     // Lettering goes over the finished picture, clear of its shading.
     renderer.autoClear = false;
@@ -197,7 +278,11 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
 
   const images = new Map();
   const imageFor = (id) => {
-    if (!images.has(id)) images.set(id, new Promise((resolve, reject) => loader.load(textureUrl(id), (t) => resolve(t.image), undefined, reject)));
+    if (!images.has(id)) {
+      const load = (url) => new Promise((resolve, reject) => loader.load(url, (t) => resolve(t.image), undefined, reject));
+      // Once more after a moment: a cold server drops the odd picture.
+      images.set(id, load(textureUrl(id)).catch(() => new Promise((resolve) => setTimeout(resolve, 1500)).then(() => load(textureUrl(id) + '?again'))));
+    }
     return images.get(id);
   };
 
@@ -248,7 +333,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       material.color.set('#ffffff');
       material.needsUpdate = true;
       stale = true;
-    }).catch(() => {});
+    }).catch(() => { images.delete(id); materials.delete(key); onMissing(tiles[id]); });
     return material;
   }
 
@@ -407,7 +492,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
 
   /** Where a stair's walking line runs, in metres on the plan. */
   const stairsOf = (room) => room.stairs || { flow: 'up', path: straightPath(room.w, room.d), guessed: true };
-  const pathOf = (room) => stairsOf(room).path.map(([u, v]) => [room.x + u * room.w, room.y + v * room.d]);
+  const pathOf = (room, arrow) => arrow.path.map(([u, v]) => [room.x + u * room.w, room.y + v * room.d]);
 
   /** UP or DOWN, standing over the first step, so the way a stair goes is never in doubt. */
   function stairSign(text, x, z) {
@@ -432,45 +517,93 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     return sign;
   }
 
-  /** Steps along the drawn walking line: rising for "up", into the floor for "down". */
+  /**
+   * The flights of a staircase, one for each arrow drawn in it: rising for
+   * "up", into the floor for "down". A hall in the middle is floor to stand
+   * on between them, or a landing half way along a single straight flight.
+   */
   function buildStairs(room, height) {
+    const stairs = stairsOf(room);
+    const flights = arrowsOf(stairs).map((arrow) => {
+      const path = pathOf(room, arrow);
+      const runs = path.slice(1).map((p, i) => sideBetween(path[i], p)).filter((r) => r.length > 0.05);
+      return { path, runs, total: runs.reduce((n, r) => n + r.length, 0), down: arrow.flow === 'down', straight: runs.length === 1 };
+    }).filter((f) => f.total);
     const group = new THREE.Group();
-    const path = pathOf(room);
-    const runs = path.slice(1).map((p, i) => sideBetween(path[i], p)).filter((r) => r.length > 0.05);
-    const total = runs.reduce((n, r) => n + r.length, 0);
-    if (!total) return { group, depth: 0 };
-    const steps = Math.max(3, Math.min(Math.floor(height / RISER), Math.round(total / 0.28)));
-    const tread = total / steps;
-    const down = stairsOf(room).flow === 'down';
-    const straight = runs.length === 1;
-    const across = Math.abs(runs[0].dir[0]) > 0.7 ? room.d : room.w;
-    const width = straight ? Math.max(0.4, across - 0.1) : Math.max(0.6, Math.min(1.5, Math.min(room.w, room.d) * 0.34));
+    if (!flights.length) return { group, depth: 0, rises: false };
+    const landing = stairs.middle === 'hall' && flights.length === 1 && flights[0].straight;
+    for (const f of flights) {
+      f.flat = landing ? Math.min(1.3, f.total * 0.3) : 0;
+      f.steps = Math.max(3, Math.min(Math.floor(height / RISER), Math.round((f.total - f.flat) / 0.28)));
+      f.width = flightWidth(room, f, flights, stairs.middle);
+    }
+    const depth = Math.max(0, ...flights.filter((f) => f.down).map((f) => (f.steps + 1) * RISER));
+    for (const f of flights) {
+      layFlight(group, f, depth);
+      if (!stairs.guessed) signs.add(stairSign(f.down ? 'DOWN ↓' : 'UP ↑', f.path[0][0], f.path[0][1]));
+    }
+    let hall = null;
+    if (stairs.middle === 'hall' && !landing && depth) {
+      const free = (x, z) => !flights.some((f) => f.runs.some((run) => { const on = along(run, [x, z]); return Math.abs(on.off) < f.width / 2 && on.t > -0.1 && on.t < run.length + 0.1; }));
+      const fit = innerRect(room, free);
+      if (fit.w > 0.4 && fit.d > 0.4) hall = fit;
+    }
+    return { group: merged(group), depth, hall, rises: flights.some((f) => !f.down) };
+  }
+
+  /** How wide a flight can be: the whole stairwell for one straight flight, or its share beside others. */
+  function flightWidth(room, flight, flights, middle) {
+    const run = flight.runs[0];
+    const level = Math.abs(run.dir[0]) > 0.7;
+    const across = level ? room.d : room.w;
+    if (!flight.straight) return Math.max(0.6, Math.min(1.5, Math.min(room.w, room.d) * 0.34));
+    if (flights.length === 1) return Math.max(0.4, across - 0.1);
+    const at = level ? run.a[1] - room.y : run.a[0] - room.x;
+    let half = Math.min(at, across - at);
+    for (const other of flights) for (const r of other === flight ? [] : other.runs) {
+      if (Math.abs(r.dir[0] * run.dir[0] + r.dir[1] * run.dir[1]) < 0.9) continue;
+      const off = Math.abs(along(run, r.a).off);
+      if (off > 0.1) half = Math.min(half, off / 2);
+    }
+    // What is said to be between the flights needs room between them.
+    return Math.max(0.5, Math.min(2 * half - 0.06, middle ? across / (flights.length + 1) : Infinity));
+  }
+
+  function layFlight(group, { path, runs, total, steps, down, straight, flat: level, width }, depth) {
+    const tread = (total - level) / steps;
+    const before = level ? Math.ceil(steps / 2) : steps;
     const middle = path.reduce((sum, p) => [sum[0] + p[0] / path.length, sum[1] + p[1] / path.length], [0, 0]);
-    const base = down ? -(steps + 1) * RISER : 0;
+    const base = -depth;
     const rail = [];
+    const surfaceOf = (i) => (down ? -1 : 1) * (i + 1) * RISER;
+    const slab = (at, dir, long, top) => {
+      const step = new THREE.Group();
+      step.position.set(at[0], 0, at[1]);
+      step.rotation.y = Math.atan2(-dir[1], dir[0]);
+      block(step, long, top - 0.035 - base, width, M.white, 0, base, 0);
+      // A timber tread with a brass edge on the side you step up from.
+      block(step, long + 0.02, 0.035, width, M.wood, 0, top - 0.035, 0);
+      block(step, 0.03, 0.006, width, M.brass, (down ? 1 : -1) * (long / 2 - 0.02), top, 0);
+      group.add(step);
+    };
     for (let i = 0; i < steps; i += 1) {
-      let t = (i + 0.5) * tread;
+      let t = (i + 0.5) * tread + (i >= before ? level : 0);
       let run = runs[0];
       for (const r of runs) { run = r; if (t <= r.length) break; if (r !== runs[runs.length - 1]) t -= r.length; }
       // The step at a turn is a square landing, so no corner is left open.
       const turn = !straight && ((t < tread && run !== runs[0]) || (run.length - t < tread && run !== runs[runs.length - 1]));
-      const surfaceAt = down ? -(i + 1) * RISER : (i + 1) * RISER;
       const at = [run.a[0] + run.dir[0] * t, run.a[1] + run.dir[1] * t];
-      const step = new THREE.Group();
-      step.position.set(at[0], 0, at[1]);
-      step.rotation.y = Math.atan2(-run.dir[1], run.dir[0]);
-      const long = turn ? width : tread;
-      block(step, long, surfaceAt - 0.035 - base, width, M.white, 0, base, 0);
-      // A timber tread with a brass edge on the side you step up from.
-      block(step, long + 0.02, 0.035, width, M.wood, 0, surfaceAt - 0.035, 0);
-      block(step, 0.03, 0.006, width, M.brass, (down ? 1 : -1) * (long / 2 - 0.02), surfaceAt, 0);
-      group.add(step);
+      slab(at, run.dir, turn ? width : tread, surfaceOf(i));
       if (!straight && !turn) {
         // The open side of a turning stair is the one towards its middle.
         const inner = Math.sign((middle[0] - at[0]) * -run.dir[1] + (middle[1] - at[1]) * run.dir[0]) || 1;
         const off = inner * (width / 2 - 0.05);
-        rail.push({ run, p: new THREE.Vector3(at[0] - run.dir[1] * off, surfaceAt, at[1] + run.dir[0] * off) });
+        rail.push({ run, p: new THREE.Vector3(at[0] - run.dir[1] * off, surfaceOf(i), at[1] + run.dir[0] * off) });
       }
+    }
+    if (level) {
+      const t = before * tread + level / 2;
+      slab([runs[0].a[0] + runs[0].dir[0] * t, runs[0].a[1] + runs[0].dir[1] * t], runs[0].dir, level, surfaceOf(before - 1));
     }
     rail.forEach(({ run, p }, i) => {
       block(group, 0.025, 0.9, 0.025, M.metal, p.x, p.y, p.z);
@@ -481,8 +614,6 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       bar.lookAt(next.p.x, next.p.y + 0.92, next.p.z);
       group.add(bar);
     });
-    if (!stairsOf(room).guessed) signs.add(stairSign(down ? 'DOWN ↓' : 'UP ↑', path[0][0], path[0][1]));
-    return { group: merged(group), depth: down ? (steps + 1) * RISER : 0 };
   }
 
   /** What a kind of space usually holds, its back wall at -z: [type, x, z, width, depth, front]. */
@@ -578,6 +709,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   /** Ceiling and lamps: there only once you are inside. */
   let indoors = null;
   let polished = null;
+  let lamps = [];
   let walls = [];
   let plan = null;
   let treesFor = -1;
@@ -651,14 +783,21 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     const discs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.085, 0.02, 20), M.glow, spots.length);
     spots.forEach(([x, z], i) => discs.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, height - 0.112, z)));
     group.add(discs);
-    // Every lamp is seen, but only as many give light as a phone can work out.
-    const lit = Math.min(8, spots.length);
-    const spread = Math.sqrt(spots.length / lit);
+    // Every lamp is seen, but only as many give light as the machine can work out.
+    const lit = Math.min(renderer.capabilities.maxVaryings >= 30 ? 8 : 4, spots.length);
     for (let i = 0; i < lit; i += 1) {
       const [x, z] = spots[Math.floor(((i + 0.5) * spots.length) / lit)];
-      const lamp = new THREE.PointLight('#fff0dc', 4 * spread, 11 * spread, 1.7);
-      lamp.position.set(x, height - 0.35, z);
-      group.add(lamp);
+      // Wide and soft-edged, and it throws shadows: that is what stands the furniture on the floor.
+      const lamp = new THREE.SpotLight(new THREE.Color().setRGB(1, 0.86, 0.68, THREE.LinearSRGBColorSpace), 2.9 * (spots.length / lit), 0, 1.42, 1, 1.9);
+      lamp.position.set(x, height - 0.16, z);
+      lamp.target.position.set(x, 0, z);
+      lamp.castShadow = true;
+      lamp.shadow.mapSize.set(1024, 1024);
+      lamp.shadow.bias = -0.0006;
+      lamp.shadow.normalBias = 0.025;
+      lamp.shadow.camera.near = 0.08;
+      group.add(lamp, lamp.target);
+      lamps.push(lamp);
     }
     return group;
   }
@@ -669,21 +808,24 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     trees.clear();
     const random = dice(21);
     const [x0, z0, x1, z1] = bounds;
-    const clear = Math.max(x1 - x0, z1 - z0) * 0.12 + 3;
+    // The tour comes down to the entrance through here.
+    const door = entranceWay(plan);
+    const [mx, mz] = [(x0 + x1) / 2, (z0 + z1) / 2];
+    const open = (x, z, r) => !door || Math.abs(along(sideBetween([mx, mz], door.outside), [x, z]).off) > r + 3 || along(sideBetween([mx, mz], door.outside), [x, z]).t < 0;
     const spots = [];
-    for (let i = 0; i < 1400 && spots.length < 260; i += 1) {
+    for (let i = 0; i < 3000 && spots.length < 380; i += 1) {
       const x = (x0 + x1) / 2 + (random() - 0.5) * 150;
       const z = (z0 + z1) / 2 + (random() - 0.5) * 150;
       const off = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
       const r = 1.3 + random() * 2;
-      if (off > clear + r) spots.push([x, z, r, random()]);
+      if (off > r + 2.2 && open(x, z, r) && !spots.some((s) => Math.hypot(s[0] - x, s[1] - z) < (s[2] + r) * 0.75)) spots.push([x, z, r, random()]);
     }
     const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), M.tree, spots.length);
     const m = new THREE.Matrix4();
     const colour = new THREE.Color();
     spots.forEach(([x, z, r, n], i) => {
       crown.setMatrixAt(i, m.makeScale(r, r, r).setPosition(x, r * 0.95, z));
-      crown.setColorAt(i, colour.setRGB(0.07 + n * 0.16, 0.2 + n * 0.17, 0.03 + n * 0.03, THREE.LinearSRGBColorSpace));
+      crown.setColorAt(i, colour.setRGB(0.04 + n * 0.12, 0.16 + n * 0.14, 0.02 + n * 0.02, THREE.LinearSRGBColorSpace));
     });
     crown.castShadow = crown.receiveShadow = true;
     trees.add(crown);
@@ -694,7 +836,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       scene.remove(model);
       model.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
-        if (o.isReflector || o.isInstancedMesh) o.dispose();
+        if (o.isReflector || o.isInstancedMesh || o.isLight) o.dispose();
       });
     }
     for (const sign of signs.children) { sign.material.map.dispose(); sign.material.dispose(); }
@@ -704,6 +846,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     indoors.userData.indoors = true;
     polished = null;
     walls = [];
+    lamps = [];
     const floor = currentFloor();
     const focusRoom = focusId ? rooms().find((r) => r.id === focusId) : null;
     const height = floor.wallHeight || 2.8;
@@ -760,6 +903,15 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
         group.add(slab);
       }
       if (stairs) model.add(stairs.group);
+      if (stairs && stairs.hall) {
+        const { x, y, w, d } = stairs.hall;
+        const top = surface(w, d, floorMaterial, x, y);
+        top.rotation.x = -Math.PI / 2;
+        top.position.set(x + w / 2, 0.004, y + d / 2);
+        top.userData.roomId = room.id;
+        model.add(top);
+        block(model, w, stairs.depth, d, M.wall, x + w / 2, -stairs.depth, y + d / 2);
+      }
 
       if (railed(room) && room.type === 'balcony') {
         for (const edge of sidesOf(cornersOf(room))) {
@@ -845,10 +997,10 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
 
       if (mode !== 'top') {
         const roofed = Uint8Array.from(grid.indoors);
-        for (const room of rooms()) if (railed(room) || (flights.has(room.id) && !flights.get(room.id).depth)) fill(grid, cornersOf(room), roofed, 0);
+        for (const room of rooms()) if (railed(room) || flights.get(room.id)?.rises) fill(grid, cornersOf(room), roofed, 0);
         indoors.add(buildCeiling(rectsOf(grid, roofed), grid, roofed, height));
         // A stair going up rises through the ceiling into a shaft of its own.
-        for (const room of rooms().filter((r) => flights.has(r.id) && !flights.get(r.id).depth)) {
+        for (const room of rooms().filter((r) => flights.get(r.id)?.rises)) {
           const shaft = new THREE.Group();
           for (const s of sidesOf(cornersOf(room))) {
             const lining = block(shaft, s.length + 0.1, 2.3, 0.08, M.wall, (s.a[0] + s.b[0]) / 2, height, (s.a[1] + s.b[1]) / 2);
@@ -893,6 +1045,8 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     indoors.visible = yes;
     scene.environment = yes ? lamplight : daylight;
     skylight.intensity = yes ? 0.1 : 0.25;
+    eye = yes ? LAMPS : DAY;
+    renderer.toneMappingExposure = grading.exposure * eye;
     redrawShadows();
   }
 
@@ -911,12 +1065,13 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
 
   function frame(animate) {
     const { center, span } = extent();
-    const fitting = span * (camera.aspect < 1 ? 1.2 / camera.aspect : 1) * (focusId ? 1.6 : 1.3);
+    const fitting = (span + 2) * Math.max(1, 1.5 / camera.aspect) * (focusId ? 1.15 : 1.05);
     const position = mode === 'top'
-      ? center.clone().add(new THREE.Vector3(0, fitting * 1.35, 0.01))
-      : center.clone().add(new THREE.Vector3(fitting * 0.42, fitting * (focusId ? 0.75 : 0.92), fitting * 0.62));
+      ? center.clone().add(new THREE.Vector3(0, fitting * 1.75, 0.01))
+      : center.clone().add(new THREE.Vector3(fitting * -0.82, fitting * 1.2, fitting * 0.72));
 
-    sun.position.set(center.x + span * 0.75, span * 1.5 + 4, center.z + span * 0.5);
+    // Low from the south-west, for long shadows.
+    sun.position.copy(center).addScaledVector(SUN_FROM, span * 1.8 + 8);
     sun.target.position.copy(center);
     const reach = span * 0.9 + 6;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: span * 5 + 30 });
@@ -982,19 +1137,23 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
 
   // ---- the guided walk: round the building, in at the entrance, through the rooms ----
 
-  function planTour() {
-    const { openings, network, grid, pieces } = plan;
+  /** The main entrance, with a place to stand just inside and one outside. */
+  function entranceWay({ openings, grid }) {
     const isIn = (p) => grid.indoors[Math.floor((p[1] - grid.z0) / grid.cell) * grid.nx + Math.floor((p[0] - grid.x0) / grid.cell)];
-    const { center, span } = extent();
-    // The main entrance, or else any door that leads outdoors.
-    const ways = openings.filter((o) => o.kind !== 'window').map((o) => {
+    // Or else any door that leads outdoors.
+    return openings.filter((o) => o.kind !== 'window').map((o) => {
       const s = sideBetween(o.from, o.to);
       const mid = [(o.from[0] + o.to[0]) / 2, (o.from[1] + o.to[1]) / 2];
       const step = (n) => [mid[0] - s.dir[1] * n, mid[1] + s.dir[0] * n];
       const out = !isIn(step(0.6)) ? 1 : !isIn(step(-0.6)) ? -1 : 0;
       return { o, out, wide: s.length, inside: step(-0.9 * out), outside: step(3.5 * out) };
-    }).filter((w) => w.out).sort((a, b) => Number(b.o.entrance) - Number(a.o.entrance) || Number(b.o.kind === 'door') - Number(a.o.kind === 'door') || b.wide - a.wide);
-    const way = ways[0];
+    }).filter((w) => w.out).sort((a, b) => Number(b.o.entrance) - Number(a.o.entrance) || Number(b.o.kind === 'door') - Number(a.o.kind === 'door') || b.wide - a.wide)[0];
+  }
+
+  function planTour() {
+    const { openings, network, grid, pieces } = plan;
+    const { center, span } = extent();
+    const way = entranceWay(plan);
     const visit = rooms().filter((r) => !NO_VISIT.has(r.type)).map((r) => { const f = innerRect(r); return [f.x + f.w / 2, f.y + f.d / 2]; });
     const route = walkRoute({
       walls: network, openings, blocks: pieces.map(([, x, z, w, d]) => [x, z, w, d]),
@@ -1013,13 +1172,16 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     };
     const first = path[0];
     const towards = Math.atan2(first.x - center.x, first.z - center.z);
-    const wide = span * (camera.aspect < 1 ? 1.2 / camera.aspect : 1);
-    const above = (turn, near) => new THREE.Vector3(center.x + Math.sin(towards + turn) * wide * 0.85 * near, wide * 0.95 * near, center.z + Math.cos(towards + turn) * wide * 0.85 * near);
+    const wide = span * Math.max(1, 1.5 / camera.aspect);
+    const above = (turn) => new THREE.Vector3(center.x + Math.sin(towards + turn) * wide * 1.08, wide * 1.2, center.z + Math.cos(towards + turn) * wide * 1.08);
     return { start: performance.now(), center, above, pointAt, length: far[far.length - 1], doorstep: way ? 3.5 : 0, aim: null };
   }
 
-  const CIRCLE = 6500;
-  const DESCEND = 4000;
+  const CIRCLE = 5500;
+  const DESCEND = 3500;
+  const SWEEP = 1.6;
+  /** Looking at what is coming, a little way and a longer way ahead at once, turns the head gently. */
+  const ahead = (walked) => [1.8, 3, 4.6, 6.4].reduce((sum, d) => sum.addScaledVector(tour.pointAt(Math.min(tour.length, walked + d)), 0.25), new THREE.Vector3()).setY(EYE - 0.12);
   const ease = (t) => t * t * (3 - 2 * t);
   function tourFrame() {
     const ms = performance.now() - tour.start;
@@ -1027,20 +1189,22 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     let under = false;
     if (ms < CIRCLE) {
       const t = ms / CIRCLE;
-      camera.position.copy(tour.above(-2.2 * (1 - ease(t)), 1.25 - 0.25 * t));
+      camera.position.copy(tour.above(-SWEEP * (1 - ease(t))));
       aim.copy(tour.center);
     } else if (ms < CIRCLE + DESCEND) {
       const t = ease((ms - CIRCLE) / DESCEND);
-      const from = tour.above(0, 1);
+      const from = tour.above(0);
       const to = tour.pointAt(0);
       // Down in a curve: across first, then level at the door.
       const bend = new THREE.Vector3(to.x, from.y * 0.35, to.z).lerp(from, 0.35);
       camera.position.copy(from).lerp(bend, t).lerp(bend.clone().lerp(to, t), t);
-      aim.copy(tour.center).lerp(tour.pointAt(1.8), ease(Math.min(1, t * 1.15)));
+      aim.copy(tour.center).lerp(ahead(0), ease(Math.min(1, t * 1.15)));
     } else {
       const walked = Math.min(tour.length, ((ms - CIRCLE - DESCEND) / 1000) * PACE);
       camera.position.copy(tour.pointAt(walked));
-      aim.copy(tour.pointAt(Math.min(tour.length, walked + 1.8)));
+      aim.copy(ahead(walked));
+      // At the very end there is nothing ahead to look at: keep looking the same way.
+      if (tour.length - walked < 1.2 && tour.aim) aim.copy(tour.aim);
       under = walked >= tour.doorstep - 0.3;
       if (walked >= tour.length - 0.4) { endTour(); return walkFrame(); }
     }
@@ -1052,7 +1216,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     camera.lookAt(tour.aim);
     if (under !== indoors.visible) goInside(under);
     raiseWalls();
-    camera.fov = 45 + 17 * Math.min(1, Math.max(0, (ms - CIRCLE) / DESCEND));
+    camera.fov = ABOVE_FOV + (WALK_FOV - ABOVE_FOV) * Math.min(1, Math.max(0, (ms - CIRCLE) / DESCEND));
     camera.updateProjectionMatrix();
     draw();
     return undefined;
@@ -1145,7 +1309,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     // Straight down for the plan: drag turns it, a full 360 degrees.
     controls.maxPolarAngle = mode === 'top' ? 0.001 : Math.PI / 2 - 0.12;
     controls.minPolarAngle = 0;
-    camera.fov = mode === 'walk' ? 62 : 45;
+    camera.fov = mode === 'walk' ? WALK_FOV : ABOVE_FOV;
     stale = true;
     camera.updateProjectionMatrix();
   }
@@ -1234,6 +1398,6 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       frame(false);
       return data;
     },
-    dispose() { renderer.setAnimationLoop(null); observer.disconnect(); composer.dispose(); shade.dispose(); pmrem.dispose(); renderer.dispose(); renderer.domElement.remove(); },
+    dispose() { renderer.setAnimationLoop(null); observer.disconnect(); composer.dispose(); sum.dispose(); for (const quad of [adding, showing]) { quad.material.dispose(); quad.dispose(); } shade.dispose(); pmrem.dispose(); renderer.dispose(); renderer.domElement.remove(); },
   };
 }

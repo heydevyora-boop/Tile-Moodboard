@@ -50,7 +50,7 @@
 </div>
 <script src="assets/api-client.js"></script>
 <script type="module">
-  import { createViewer } from './assets/floorplan-3d.js';
+  import { createViewer, mendPictures } from './assets/floorplan-3d.js';
   import { areaOf } from './assets/floorplan-geometry.js';
 
   const params = new URLSearchParams(location.search);
@@ -63,7 +63,7 @@
     const current = state.data.tiles[room[surface + 'TileId']];
     if (!options.length) return '<p class="tname">No catalog tile available yet.</p>';
     return '<div class="swatches">' + options.map((id) =>
-      `<button class="${id === room[surface + 'TileId'] ? 'on' : ''}" data-surface="${surface}" data-tile="${esc(id)}" title="${esc(state.data.tiles[id].name)}"><img alt="${esc(state.data.tiles[id].name)}" src="${CasaApi.floorPlans.tileImageUrl(state.token, id)}"></button>`).join('') +
+      `<button class="${id === room[surface + 'TileId'] ? 'on' : ''}" data-surface="${surface}" data-tile="${esc(id)}" title="${esc(state.data.tiles[id].name)}"><img alt="${esc(state.data.tiles[id].name)}" data-tile-pic="${esc(id)}" src="${esc(CasaApi.resolveBackendImageUrl(state.data.tiles[id].imageUrl))}"></button>`).join('') +
       '</div>' + (current ? `<p class="tname">${esc([current.name, current.size, current.finish, current.brand].filter(Boolean).join(' · '))}</p>` : '');
   }
 
@@ -162,6 +162,7 @@
         walking(false);
         if (viewer.startTour(walking)) document.getElementById('hint').textContent = 'Walking through · click the picture to stop and look around';
       });
+      mendPictures(document.getElementById('panel'), (id) => CasaApi.floorPlans.tileImageUrl(state.token, id));
       render();
       let spinning = false;
       document.getElementById('rotate').addEventListener('click', (e) => {

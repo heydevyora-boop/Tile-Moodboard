@@ -176,6 +176,9 @@
   .ed-handle { fill:#fff; stroke:#1a1512; cursor:pointer; }
   .ed-vertex { fill:#E3C58E; }
   .ed-path { fill:#d9730d; }
+  .ed-side { fill:#8fb6e8; }
+  .ed-vertex.on { fill:#8e2fc4; }
+  .ed-arrow { border-left:3px solid #d9730d; padding-left:9px; }
   .side { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px; max-height:640px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
   .side .field { margin:0; }
   .side .row-actions { margin-top:4px; }
@@ -187,6 +190,16 @@
   .stage3d { position:relative; height:640px; border:1px solid var(--line); border-radius:14px; overflow:hidden; }
   .stage3d canvas { display:block; touch-action:none; }
   .spin { position:absolute; z-index:1; right:10px; top:10px; }
+  .picks { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .pick { padding:0; border:2px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; cursor:pointer; font-size:12px; }
+  .pick.on { border-color:var(--gold); box-shadow:0 0 0 2px var(--gold); }
+  .pick img, .pick .nopic { display:flex; width:100%; height:104px; object-fit:cover; }
+  .pick b { display:block; padding:6px; }
+  .nopic { display:flex; align-items:center; justify-content:center; width:100%; height:100%; background:#eee; color:var(--muted); font-size:11px; }
+  .space { border-top:1px solid var(--line); }
+  .space summary { padding:11px 2px; cursor:pointer; }
+  .space summary small { margin-left:10px; color:var(--muted); }
+  .space .own { padding:0 2px 14px; }
   .picked, .q { font-size:11px; color:var(--muted); margin:4px 0 0; }
   .lay { display:flex; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--muted); margin-top:8px; }
   .lay label { display:flex; flex-direction:column; gap:4px; }

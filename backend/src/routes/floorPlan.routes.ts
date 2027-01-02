@@ -11,6 +11,9 @@
  *     GET    /floor-plans/tiles      search the catalog to swap a tile
  *     GET    /floor-plans/:id        one plan, with its drawings
  *     PATCH  /floor-plans/:id        save corrections / publish
+ *     POST   /floor-plans/:id/recheck   the AI corrects its own first reading
+ *     POST   /floor-plans/:id/similar   find more of one marked element
+ *     POST   /floor-plans/:id/ai-tiles  the AI lays the tiles
  *     DELETE /floor-plans/:id
  */
 
@@ -209,9 +212,41 @@ router.get('/facets', catchAsync(async (_req: Request, res: Response) => {
   res.json({ success: true, data: await floorPlan.tileFacets() });
 }));
 
-router.post('/:id/ai-tiles', catchAsync(async (req: Request, res: Response) => {
+const base64 = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9+/=]+$/);
+
+/** The AI checks its own reading, drawn over the plan by the browser. Only ever asked right after the reading. */
+router.post('/:id/recheck', catchAsync(async (req: Request, res: Response) => {
+  const { overlays } = parse(z.object({ overlays: z.array(base64(4_000_000)).min(1).max(6) }), req.body);
   const existing = await findPlan(String(req.params.id));
-  const layout = await floorPlan.chooseTiles(layoutOf(existing), req.user!.id, existing.title);
+  const files = existing.files as unknown as floorPlan.PlanFile[];
+  const layout = await floorPlan.recheckPlan(
+    files, layoutOf(existing), overlays.map((data) => ({ name: 'overlay', mimeType: 'image/jpeg', data })), req.user!.id, existing.title,
+  );
+  const row = await prisma.floorPlan.update({ where: { id: existing.id }, data: { layout: json(layout) } });
+  res.json({ success: true, data: await detail(row) });
+}));
+
+/** Everything on one page that looks like the one thing marked. Nothing is saved here. */
+router.post('/:id/similar', catchAsync(async (req: Request, res: Response) => {
+  const share = z.number().min(0).max(1);
+  const { page, sample, ...like } = parse(z.object({
+    page: z.number().int().min(0).max(3),
+    kind: z.enum(floorPlan.SIMILAR_KINDS),
+    label: z.string().trim().min(1).max(120),
+    box: z.object({ x: share, y: share, w: share, h: share }),
+    sample: base64(2_000_000).optional(),
+  }), req.body);
+  const existing = await findPlan(String(req.params.id));
+  const file = (existing.files as unknown as floorPlan.PlanFile[])[page];
+  if (!file) throw AppError.notFound('This page of the plan was not found.');
+  res.json({ success: true, data: await floorPlan.findSimilar(file, like, sample, req.user!.id, existing.title) });
+}));
+
+router.post('/:id/ai-tiles', catchAsync(async (req: Request, res: Response) => {
+  const words = z.array(z.string().trim().min(1).max(40)).max(3).default([]);
+  const whole = parse(z.object({ themes: words, colours: words }), req.body ?? {});
+  const existing = await findPlan(String(req.params.id));
+  const layout = await floorPlan.chooseTiles(layoutOf(existing), { themes: whole.themes ?? [], colours: whole.colours ?? [] }, req.user!.id, existing.title);
   const row = await prisma.floorPlan.update({ where: { id: existing.id }, data: { layout: json(layout) } });
   res.json({ success: true, data: await detail(row) });
 }));

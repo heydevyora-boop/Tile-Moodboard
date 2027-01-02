@@ -64,15 +64,16 @@ export function inside(points, x, y) {
   return hit;
 }
 
-/** The biggest rectangle inside a space: where furniture and people fit. */
-export function innerRect(room) {
-  if (!room.points) return { x: room.x, y: room.y, w: room.w, d: room.d };
+/** The biggest rectangle inside a space: where furniture and people fit. `free` can rule out more of it, by metres on the plan. */
+export function innerRect(room, free) {
+  if (!room.points && !free) return { x: room.x, y: room.y, w: room.w, d: room.d };
   const N = 16;
   const points = outline(room);
+  const open = (u, v) => inside(points, u, v) && (!free || free(room.x + u * room.w, room.y + v * room.d));
   const heights = new Array(N).fill(0);
-  let best = { area: 0, x: 0, y: 0, w: N, d: N };
+  let best = { area: 0, x: 0, y: 0, w: free ? 0 : N, d: free ? 0 : N };
   for (let row = 0; row < N; row += 1) {
-    for (let col = 0; col < N; col += 1) heights[col] = inside(points, (col + 0.5) / N, (row + 0.5) / N) ? heights[col] + 1 : 0;
+    for (let col = 0; col < N; col += 1) heights[col] = open((col + 0.5) / N, (row + 0.5) / N) ? heights[col] + 1 : 0;
     for (let col = 0; col < N; col += 1) {
       let low = heights[col];
       for (let end = col; end < N && low; end += 1) {
@@ -84,6 +85,9 @@ export function innerRect(room) {
   }
   return { x: room.x + (best.x / N) * room.w, y: room.y + (best.y / N) * room.d, w: (best.w / N) * room.w, d: (best.d / N) * room.d };
 }
+
+/** Every arrow of a staircase, the first one first. They are the real ones: changing one changes the stairs. */
+export const arrowsOf = (stairs) => (stairs ? [stairs, ...(stairs.more || [])] : []);
 
 /** A stair's walking line when none was drawn: straight, along its longer side. */
 export const straightPath = (w, d) => (d >= w ? [[0.5, 1], [0.5, 0]] : [[0, 0.5], [1, 0.5]]);
@@ -403,4 +407,143 @@ export function walkRoute({ walls, openings, blocks, start, stops, bounds }) {
     path = path.map((p, i) => (i && i < path.length - 1 ? [0, 1].map((n) => (path[i - 1][n] + p[n] * 2 + path[i + 1][n]) / 4) : p));
   }
   return path;
+}
+
+// ---- reshaping an outline by hand ----
+
+/** Push side `i` along its own normal. Where the next side runs straight on, a step is left between them. */
+export function pushSide(points, i, by) {
+  const n = points.length;
+  const j = (i + 1) % n;
+  const s = side(points[i], points[j]);
+  const moved = (p) => [p[0] - s.dir[1] * by, p[1] + s.dir[0] * by];
+  const straightOn = (o) => Math.abs(o.dir[0] * s.dir[1] - o.dir[1] * s.dir[0]) < 0.05;
+  const stepBefore = straightOn(side(points[(i - 1 + n) % n], points[i]));
+  const stepAfter = straightOn(side(points[j], points[(j + 1) % n]));
+  return points.flatMap((p, k) => {
+    if (k === i) return stepBefore ? [p, moved(p)] : [moved(p)];
+    if (k === j) return stepAfter ? [moved(p), p] : [moved(p)];
+    return [p];
+  });
+}
+
+/** Is corner `i` a right angle between two sides that run with the drawing? */
+export function isSquareCorner(points, i) {
+  const n = points.length;
+  const [a, b] = [side(points[(i - 1 + n) % n], points[i]), side(points[i], points[(i + 1) % n])];
+  const level = (s) => Math.min(Math.abs(s.dir[0]), Math.abs(s.dir[1])) < 0.03;
+  return level(a) && level(b) && Math.abs(a.dir[0] * b.dir[0] + a.dir[1] * b.dir[1]) < 0.05;
+}
+
+/** Move corner `i` to a point by pushing the two sides that meet there, so it stays square. */
+export function pullCorner(points, i, to) {
+  const n = points.length;
+  const turned = points.map((_, k) => points[(i - 1 + k + n) % n]);
+  const off = (k) => along(side(turned[k], turned[(k + 1) % n]), to).off;
+  // The later side first: what it adds comes after the earlier one.
+  return pushSide(pushSide(turned, 1, off(1)), 0, off(0));
+}
+
+const clockwise = (points) => (cross(points) < 0 ? points.slice().reverse() : points);
+
+/** Corners of an outline without the ones that lie on top of each other. */
+export const tidy = (points, least = 0.5) => points.filter((p, i) => {
+  const q = points[(i + 1) % points.length];
+  return Math.hypot(q[0] - p[0], q[1] - p[1]) > least;
+});
+
+/**
+ * What is left of an outline once a box is cut out of it, and the new edges
+ * that leaves. Null when the box lies wholly inside: a hole is not an outline.
+ */
+export function cutOut(outlined, [x0, y0, x1, y1]) {
+  const points = clockwise(outlined);
+  // A hair off, so the box never runs exactly along a side.
+  const box = [[x0 - 0.013, y0 - 0.017], [x1 + 0.019, y0 - 0.017], [x1 + 0.019, y1 + 0.011], [x0 - 0.013, y1 + 0.011]];
+  const meets = [];
+  points.forEach((a, i) => {
+    const b = points[(i + 1) % points.length];
+    const d = [b[0] - a[0], b[1] - a[1]];
+    box.forEach((c, j) => {
+      const e = box[(j + 1) % 4];
+      const f = [e[0] - c[0], e[1] - c[1]];
+      const det = d[0] * f[1] - d[1] * f[0];
+      if (Math.abs(det) < 1e-9) return;
+      const t = ((c[0] - a[0]) * f[1] - (c[1] - a[1]) * f[0]) / det;
+      const u = ((c[0] - a[0]) * d[1] - (c[1] - a[1]) * d[0]) / det;
+      if (t >= 0 && t < 1 && u >= 0 && u < 1) meets.push({ on: i + t, off: j + u, p: [a[0] + d[0] * t, a[1] + d[1] * t], used: false });
+    });
+  });
+  if (!meets.length) {
+    if (inside(box, ...points[0])) return { pieces: [], edges: [] };
+    return inside(points, ...box[0]) ? null : { pieces: [points], edges: [] };
+  }
+  const byOutline = meets.slice().sort((a, b) => a.on - b.on);
+  const byBox = meets.slice().sort((a, b) => a.off - b.off);
+  let within = inside(box, ...points[0]);
+  for (const m of byOutline) { m.leaves = within; within = !within; }
+  const pieces = [];
+  const edges = [];
+  for (const start of byOutline) {
+    if (!start.leaves || start.used) continue;
+    const piece = [];
+    let here = start;
+    do {
+      here.used = true;
+      piece.push(here.p);
+      // Along the outline until it enters the box...
+      const into = byOutline[(byOutline.indexOf(here) + 1) % byOutline.length];
+      for (let k = Math.floor(here.on) + 1, stop = into.on > here.on ? into.on : into.on + points.length; k <= stop; k += 1) piece.push(points[k % points.length]);
+      // ...then back round the box to where the outline comes out again.
+      const out = byBox[(byBox.indexOf(into) - 1 + byBox.length) % byBox.length];
+      const rim = [into.p];
+      for (let k = Math.floor(into.off), stop = out.off < into.off ? out.off : out.off - 4; k > stop; k -= 1) rim.push(box[((k % 4) + 4) % 4]);
+      rim.push(out.p);
+      piece.push(...rim.slice(0, -1));
+      rim.slice(1).forEach((p, k) => edges.push([rim[k], p]));
+      here = out;
+    } while (here !== start && !here.used);
+    const clean = tidy(piece);
+    if (clean.length > 2 && Math.abs(cross(clean)) > 50) pieces.push(clean);
+  }
+  return { pieces, edges };
+}
+
+/** An outline cut along a line drawn right across it: its pieces, or itself when the line does not cross it. */
+export function cutInTwo(outlined, a, b) {
+  const points = clockwise(outlined);
+  const s = side(a, b);
+  const meets = points.flatMap((p, i) => {
+    const q = points[(i + 1) % points.length];
+    const [from, to] = [along(s, p), along(s, q)];
+    if ((from.off >= 0) === (to.off >= 0)) return [];
+    const r = from.off / (from.off - to.off);
+    const t = from.t + (to.t - from.t) * r;
+    return t < 0 || t > s.length ? [] : [{ i, t, p: [p[0] + (q[0] - p[0]) * r, p[1] + (q[1] - p[1]) * r] }];
+  }).sort((m, n) => m.t - n.t);
+  for (let k = 0; k + 1 < meets.length; k += 1) {
+    const [m, n] = meets[k].i < meets[k + 1].i ? [meets[k], meets[k + 1]] : [meets[k + 1], meets[k]];
+    const middle = [(m.p[0] + n.p[0]) / 2, (m.p[1] + n.p[1]) / 2];
+    const clear = Math.min(...sidesOf(points).map((e) => { const on = along(e, middle); return Math.hypot(on.off, on.t - clamp(on.t, 0, e.length)); }));
+    if (Math.hypot(m.p[0] - n.p[0], m.p[1] - n.p[1]) < 2 || clear < 0.5 || !inside(points, ...middle)) continue;
+    const one = tidy([m.p, ...points.slice(m.i + 1, n.i + 1), n.p]);
+    const two = tidy([n.p, ...points.slice(n.i + 1), ...points.slice(0, m.i + 1), m.p]);
+    return [one, two].filter((piece) => piece.length > 2 && Math.abs(cross(piece)) > 50).flatMap((piece) => cutInTwo(piece, a, b));
+  }
+  return [points];
+}
+
+/** The parts of a line that lie outside a box. */
+export function lineOutside(a, b, [x0, y0, x1, y1]) {
+  const s = side(a, b);
+  let [from, to] = [0, s.length];
+  for (const [n, lo, hi] of [[0, x0, x1], [1, y0, y1]]) {
+    if (Math.abs(s.dir[n]) < 1e-9) { if (a[n] < lo || a[n] > hi) return [[a, b]]; continue; }
+    const [p, q] = [(lo - a[n]) / s.dir[n], (hi - a[n]) / s.dir[n]].sort((m, n2) => m - n2);
+    from = Math.max(from, p);
+    to = Math.min(to, q);
+  }
+  if (to <= from) return [[a, b]];
+  const at = (t) => [a[0] + s.dir[0] * t, a[1] + s.dir[1] * t];
+  return [[0, from], [to, s.length]].filter(([p, q]) => q - p > 1).map(([p, q]) => [at(p), at(q)]);
 }
