@@ -378,7 +378,10 @@ export async function analysePlan(files: PlanFile[], userId?: string, detail?: s
     {
       images: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
       temperature: 0.1,
-      maxOutputTokens: 32768,
+      // Columns, wall/level data and per-room dimensionSource add real output
+      // weight on top of rooms/openings; 32768 was truncating mid-JSON on
+      // plans with more than a handful of columns or floors.
+      maxOutputTokens: 65536,
       model: PLAN_MODEL,
       feature: 'Floor plan reading',
       detail,
