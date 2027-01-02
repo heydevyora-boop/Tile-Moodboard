@@ -378,10 +378,13 @@ export async function analysePlan(files: PlanFile[], userId?: string, detail?: s
     {
       images: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
       temperature: 0.1,
-      // Columns, wall/level data and per-room dimensionSource add real output
-      // weight on top of rooms/openings; 32768 was truncating mid-JSON on
-      // plans with more than a handful of columns or floors.
       maxOutputTokens: 65536,
+      // This is a direct extraction task, not one that benefits from
+      // reasoning -- and the model's thinking tokens count against
+      // maxOutputTokens too, invisibly, which was what was actually
+      // truncating the JSON answer mid-way regardless of how high the
+      // token budget was set.
+      thinkingBudget: 0,
       model: PLAN_MODEL,
       feature: 'Floor plan reading',
       detail,

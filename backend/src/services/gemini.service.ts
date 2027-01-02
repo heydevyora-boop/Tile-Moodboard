@@ -44,6 +44,14 @@ export interface GeminiImage {
 export interface GenerateContentOptions {
   temperature?: number;
   maxOutputTokens?: number;
+  /**
+   * Gemini's internal reasoning tokens count against maxOutputTokens too,
+   * and are invisible in `text` -- on a thinking-enabled model that can eat
+   * the whole budget before the model ever writes its actual answer,
+   * truncating it mid-JSON. Pass 0 for a direct extraction task that gets
+   * nothing from extended reasoning, so the full budget goes to the answer.
+   */
+  thinkingBudget?: number;
   /** 'application/json' asks Gemini to constrain output to valid JSON — used by generateJSON(). */
   responseMimeType?: 'text/plain' | 'application/json';
   systemInstruction?: string;
@@ -171,6 +179,9 @@ export class GeminiClient {
             temperature: options.temperature ?? config.gemini.temperature,
             maxOutputTokens: options.maxOutputTokens ?? config.gemini.maxOutputTokens,
             responseMimeType: options.responseMimeType ?? 'text/plain',
+            ...(options.thinkingBudget !== undefined
+              ? { thinkingConfig: { thinkingBudget: options.thinkingBudget } }
+              : {}),
           },
           ...(options.systemInstruction
             ? { systemInstruction: { parts: [{ text: options.systemInstruction }] } }
@@ -253,7 +264,16 @@ export class GeminiClient {
     try {
       return JSON.parse(result.text) as T;
     } catch {
-      throw new GeminiError(`Gemini's response was not valid JSON: ${result.text.slice(0, 300)}`, 502, false);
+      // The truncated preview in the thrown message is deliberately short
+      // (callers may surface it to end users); the full text and the
+      // reason generation stopped go to the server log only, since that's
+      // what actually shows whether this was MAX_TOKENS truncation or a
+      // genuine syntax problem partway through.
+      logger.error(
+        `Gemini JSON parse failure (finishReason=${result.finishReason ?? 'unknown'}, length=${result.text.length}): ${result.text}`,
+      );
+      const reasonNote = result.finishReason === 'MAX_TOKENS' ? ' (truncated: hit the output-token limit)' : '';
+      throw new GeminiError(`Gemini's response was not valid JSON${reasonNote}: ${result.text.slice(0, 300)}`, 502, false);
     }
   }
 
