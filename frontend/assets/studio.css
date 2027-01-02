@@ -166,12 +166,22 @@
   .sheet > img { display:block; width:100%; pointer-events:none; }
   .ed-bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:10px; }
   .ed-bar .chip:disabled { opacity:.4; cursor:default; }
+  .ed-tool { display:flex; flex-direction:column; align-items:center; gap:3px; min-width:62px; padding:7px 5px 6px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); font:inherit; font-size:10.5px; cursor:pointer; }
+  .ed-tool svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
+  .ed-tool .dot { stroke-width:4; }
+  .ed-tool.selected { background:#1a1512; border-color:#1a1512; color:#fff; }
+  .ed-ghost { pointer-events:none; opacity:.65; }
+  .ed-done { cursor:pointer; }
+  .ed-done circle { fill:#2f7d4f; stroke:#fff; }
+  .ed-done polyline { fill:none; stroke:#fff; stroke-linecap:round; stroke-linejoin:round; }
+  .ed-set { width:100%; padding:10px; margin-bottom:10px; border:0; border-radius:10px; background:#2f7d4f; color:#fff; font:inherit; font-weight:600; cursor:pointer; }
   .ed-colour { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text2); }
   .ed-colour input { width:44px; height:32px; padding:2px; border:1px solid var(--line); border-radius:8px; background:#fff; }
   .ed-hint { font-size:13px; color:var(--text2); margin:10px 0 0; min-height:20px; }
   .ed-svg { position:absolute; inset:0; width:100%; height:100%; font-family:'DM Sans',sans-serif; }
   .ed-svg.drawing, .ed-svg.drawing * { cursor:crosshair; }
-  .ed-item { cursor:move; }
+  .ed-item { cursor:pointer; }
+  .ed-item.on { cursor:move; }
   .ed-label { fill:#1a1512; stroke:#fff; paint-order:stroke; pointer-events:none; }
   .ed-handle { fill:#fff; stroke:#1a1512; cursor:pointer; }
   .ed-vertex { fill:#E3C58E; }

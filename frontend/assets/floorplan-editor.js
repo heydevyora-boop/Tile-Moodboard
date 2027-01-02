@@ -13,24 +13,45 @@ import {
 const NS = 'http://www.w3.org/2000/svg';
 const W = 1000;
 const TOOLS = [
-  ['select', 'Select', 'Click anything to select it. Drag to move it. On a block, pull a corner or a side; double-click a side to add a corner, or a corner to remove it.'],
-  ['rect', 'Rectangle', 'Drag on the plan to draw a block.'],
-  ['square', 'Square', 'Drag on the plan to draw a square block.'],
-  ['circle', 'Circle', 'Drag on the plan to draw a round block.'],
+  ['select', 'Select', 'Tap a mark to open it. While it is open, drag it, pull its handles, or double-click a side to add a corner. Tap ✓ or anywhere else to set it.'],
+  ['rect', 'Rectangle', 'Tap the plan to place a block, or drag its exact size.'],
+  ['square', 'Square', 'Tap the plan to place a square, or drag its exact size.'],
+  ['circle', 'Circle', 'Tap the plan to place a circle, or drag its exact size.'],
   ['shape', 'Free shape', 'Click each corner of the space. Click the first corner again to finish.'],
   ['cut', 'Cut', 'Click a wall or the side of a block to cut it there. Or drag a line right across a block to cut it in two.'],
   ['trim', 'Cut out', 'Drag a box over the part to remove: a corner, a piece of a side, or a stretch of wall.'],
   ['text', 'Text', 'Click to write text, or drag from the text to what it points at for an arrow.'],
-  ['wall', 'Wall', 'Drag to draw a wall.'],
+  ['wall', 'Wall', 'Tap to place a wall and pull its ends, or drag it from end to end.'],
   ['gap', 'No wall', 'Drag along a wall, or click one side of a block, where there is no wall.'],
-  ['door', 'Door', 'Click a wall to put a door there, or drag its exact width.'],
-  ['entrance', 'Entrance', 'Click the wall where the main entrance is, or drag its exact width.'],
-  ['window', 'Window', 'Click a wall to put a window there, or drag its exact width.'],
-  ['stairs', 'Stairs', 'Drag a block over the stairs, then choose up or down on the right.'],
-  ['column', 'Column', 'Drag over a column.'],
-  ['item', 'Furniture', 'Drag over a piece of furniture, then choose what it is and which way it faces.'],
-  ['dim', 'Dimension', 'Drag from end to end to measure. Type the length written on the plan to set the scale.'],
+  ['door', 'Door', 'Tap where the door is, or drag its exact width. Near a wall it sits on the wall.'],
+  ['entrance', 'Entrance', 'Tap where the main entrance is, or drag its exact width. Near a wall it sits on the wall.'],
+  ['window', 'Window', 'Tap where the window is, or drag its exact width. Near a wall it sits on the wall.'],
+  ['stairs', 'Stairs', 'Tap to place stairs, or drag a block over them. Then choose up or down on the right.'],
+  ['column', 'Column', 'Tap to place a column, or drag over it.'],
+  ['item', 'Furniture', 'Tap to place furniture, or drag over it. Then choose what it is and which way it faces.'],
+  ['dim', 'Dimension', 'Drag from end to end to measure, or tap and pull the ends. Type the length written on the plan to set the scale.'],
 ];
+/** Each tool as a picture, drawn in a 24 by 24 square. */
+const ICONS = {
+  select: '<path d="M6 3l12 9-5.2 1.1L16 19l-2.6 1.3-3-6L6 17.5z"/>',
+  rect: '<rect x="3" y="6" width="18" height="12"/>',
+  square: '<rect x="5" y="5" width="14" height="14"/>',
+  circle: '<circle cx="12" cy="12" r="8"/>',
+  shape: '<path d="M4 8l7-4 9 5-3 11H6z"/><path class="dot" d="M4 8h.01M11 4h.01M20 9h.01M17 20h.01M6 20h.01"/>',
+  cut: '<circle cx="6" cy="6.5" r="2.5"/><circle cx="6" cy="17.5" r="2.5"/><path d="M8 8l12 9M8 16L20 7"/>',
+  trim: '<path d="M4 4h9v7h7v9H4z"/><path d="M16 4h4v4" stroke-dasharray="2 2"/>',
+  text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+  wall: '<path d="M3 8h18v8H3zM3 12h18M9 8v4M15 8v4M6 12v4M12 12v4M18 12v4"/>',
+  gap: '<path d="M2 12h5M17 12h5"/><path d="M9 12h6" stroke-dasharray="1.5 2"/><path d="M7 8v8M17 8v8"/>',
+  door: '<path d="M4 20V5a15 15 0 0 1 15 15z"/>',
+  entrance: '<path d="M11 4h8v16h-8M3 12h11M10 8l4 4-4 4"/>',
+  window: '<rect x="4" y="4" width="16" height="16"/><path d="M12 4v16M4 12h16"/>',
+  stairs: '<path d="M3 20h4.5v-4H12v-4h4.5V8H21V4"/>',
+  column: '<path d="M6 4h12M6 20h12M8.5 4v16M15.5 4v16"/>',
+  item: '<path d="M5 11V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M3 11h3v4h12v-4h3v7H3zM6 18v2M18 18v2"/>',
+  dim: '<path d="M3 7v10M21 7v10M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3"/>',
+};
+const icon = (id) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[id] + '</svg>';
 const BLOCKS = ['rect', 'square', 'circle', 'stairs', 'column', 'item'];
 const LINE_TOOLS = ['wall', 'gap', 'door', 'entrance', 'window', 'dim'];
 const INK = { wall: '#2b2622', gap: '#ffffff', door: '#a8552a', entrance: '#8e2fc4', window: '#1f86c9', dim: '#1d4fd7' };
@@ -38,7 +59,9 @@ const ITEMS = [['slider_cassette', 'Sliding cassette'], ['book_cassette', 'Book 
 /** Which way a piece faces, as a point on the edge of its box. */
 const FRONTS = { N: [0.5, 0], E: [1, 0.5], S: [0.5, 1], W: [0, 0.5] };
 const NAMES = { wall: 'Wall', gap: 'No wall here', door: 'Door', window: 'Window', dim: 'Dimension' };
-const USUAL = { door: 0.9, entrance: 1.2, window: 1.5 };
+/** Sizes in metres of what one tap places. */
+const USUAL = { door: 0.9, entrance: 1.2, window: 1.5, wall: 2, dim: 2 };
+const USUAL_BLOCK = { rect: [4, 3], square: [3, 3], circle: [2.5, 2.5], stairs: [2.5, 4], column: [0.4, 0.4], item: [1.5, 0.8] };
 /** What a name says the space is, when the studio has not chosen a kind. */
 const WORDS = [
   [/wash ?room|toilet|bath|\bwc\b/i, 'bathroom'], [/stair/i, 'staircase'], [/\blift|elevator/i, 'lift'], [/bed ?room/i, 'bedroom'],
@@ -154,7 +177,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     floor().rooms.forEach(measure);
   }
 
-  host.innerHTML = '<div class="ed-bar" id="edTools">' + TOOLS.map(([id, label]) => '<button type="button" class="chip" data-tool="' + id + '">' + label + '</button>').join('') + '</div>' +
+  host.innerHTML = '<div class="ed-bar" id="edTools">' + TOOLS.map(([id, label]) => '<button type="button" class="ed-tool" data-tool="' + id + '">' + icon(id) + '<span>' + label + '</span></button>').join('') + '</div>' +
     '<div class="ed-bar"><label class="ed-colour">Colour<input type="color" id="edColour" value="#8e2fc4"></label>' +
     '<button type="button" class="chip" id="edUndo">Undo</button><button type="button" class="chip" id="edRedo">Redo</button>' +
     '<button type="button" class="chip" id="edOut" aria-label="Zoom out">−</button><button type="button" class="chip" id="edIn" aria-label="Zoom in">+</button>' +
@@ -319,6 +342,13 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     spot = null;
     ui.room = next && next.kind === 'room' ? next.id : null;
   }
+  /** The mark is as it should be: put it down. Nothing moves it until it is tapped again. */
+  function letGo() {
+    select(null);
+    draw();
+    panel();
+    hint('Set. Tap it to change it again, or pick the next shape.');
+  }
   const isOn = (kind, id) => [sel, ...group].some((one) => one && one.kind === kind && one.id === id);
   const grouped = () => group.map(({ kind, id }) => floor()[LISTS[kind]].find((item) => item.id === id)).filter(Boolean);
 
@@ -374,10 +404,10 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     plate(g, [flow === 'down' ? 'DOWN' : 'UP'], (middle[0] + next[0]) / 2, (middle[1] + next[1]) / 2, 10 * k, tone);
   }
 
-  function drawLine(line) {
+  function drawLine(line, parent = svg) {
     const [a, b] = [unit([line.x1, line.y1]), unit([line.x2, line.y2])];
     const on = isOn('line', line.id);
-    const g = add('g', { 'data-line': line.id, class: 'ed-item' + (on ? ' on' : '') });
+    const g = add('g', { 'data-line': line.id, class: 'ed-item' + (on ? ' on' : '') }, parent);
     const ink = line.entrance ? INK.entrance : INK[line.kind];
     const s = side(a, b);
     const normal = [-s.dir[1], s.dir[0]];
@@ -446,7 +476,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       add('circle', { cx: X(x + fx * w), cy: Y(y + fy * h), r: 3.2 * k, fill: '#7a5236' }, g);
     }
     const order = { wall: 0, gap: 1, window: 2, door: 3, dim: 4 };
-    [...f.lines, ...readOpenings()].sort((a, b) => order[a.kind] - order[b.kind]).forEach(drawLine);
+    [...f.lines, ...readOpenings()].sort((a, b) => order[a.kind] - order[b.kind]).forEach((line) => drawLine(line));
     for (const note of f.notes) {
       const on = isOn('note', note.id);
       const g = add('g', { 'data-note': note.id, class: 'ed-item' + (on ? ' on' : '') });
@@ -482,9 +512,69 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       add('polyline', { points: poly(points), fill: 'none', stroke: '#1a1512', 'stroke-width': 2.5 * k, 'stroke-dasharray': `${6 * k} ${4 * k}` });
       pen.points.forEach((p, i) => add('circle', { cx: p[0], cy: p[1], r: (i ? 4 : 8) * k, fill: i ? '#1a1512' : '#fff', stroke: '#1a1512', 'stroke-width': 2 * k }));
     }
+    if (tool === 'select' && !pen) drawDone();
     if (ghost) {
       add('line', { x1: ghost[0][0], y1: ghost[0][1], x2: ghost[1][0], y2: ghost[1][1], stroke: '#1a1512', 'stroke-width': 3 * k, 'stroke-dasharray': `${6 * k} ${4 * k}` });
       plate(svg, [showLength(length(ghost[0], ghost[1]), ui.unit)], ghost[1][0], ghost[1][1] - 18 * k, 11 * k, '#1a1512');
+    }
+  }
+
+  /** The tick beside an open mark that sets it, clear of its handles and inside the sheet. */
+  function drawDone() {
+    const boxes = [...svg.querySelectorAll('.ed-item.on')].map((g) => g.getBBox());
+    if (!boxes.length) return;
+    const [x0, y0] = [Math.min(...boxes.map((b) => b.x)), Math.min(...boxes.map((b) => b.y))];
+    const [x1, y1] = [Math.max(...boxes.map((b) => b.x + b.width)), Math.max(...boxes.map((b) => b.y + b.height))];
+    const [r, gap] = [14 * k, 20 * k];
+    const fits = ([x, y]) => x > r && y > r && x < W - r && y < H - r;
+    const [x, y] = [[x1 + gap, y0 - gap], [x0 - gap, y0 - gap], [x0 - gap, y1 + gap], [x1 + gap, y0 + 2 * gap], [x0 - gap, y0 + 2 * gap]].find(fits) || [x1 - 2 * gap, y0 + 2 * gap];
+    const g = add('g', { 'data-done': 1, class: 'ed-done' });
+    add('title', {}, g, 'Done');
+    add('circle', { cx: x, cy: y, r, 'stroke-width': 2 * k }, g);
+    add('polyline', { points: poly([[x - 6 * k, y], [x - 1.5 * k, y + 5 * k], [x + 6.5 * k, y - 5 * k]]), 'stroke-width': 3 * k }, g);
+  }
+
+  // ---- what a tap places, shown at the pointer before the tap ----
+
+  /** Two corners of a block of the usual size round this point. */
+  function usualBlock(making, p) {
+    const [w, h] = USUAL_BLOCK[making].map((m) => Math.max(m * perMetre(), 12 * k) / 2);
+    const [x, y] = [clamp(p[0], Math.min(w, W / 2), Math.max(W - w, W / 2)), clamp(p[1], Math.min(h, H / 2), Math.max(H - h, H / 2))];
+    return [[x - w, y - h], [x + w, y + h]];
+  }
+
+  /** Both ends of a line of the usual length: on the wall close by, or else level at this point. */
+  function usualLine(making, p) {
+    const near = making === 'wall' || making === 'dim' ? null : wallAt(p, reach());
+    if (!near && making === 'gap') return null;
+    if (near) {
+      const wide = making === 'gap' ? near.s.length : Math.min(USUAL[making] * perMetre(), near.s.length * 0.9);
+      const start = clamp(near.t - wide / 2, 0, near.s.length - wide);
+      return [onWall(near.s, start), onWall(near.s, start + wide)];
+    }
+    const half = (USUAL[making] * perMetre()) / 2;
+    const x = clamp(p[0], Math.min(half, W / 2), Math.max(W - half, W / 2));
+    return [[x - half, p[1]], [x + half, p[1]]];
+  }
+
+  /** The chosen shape goes along with the pointer until it is placed. */
+  function carry(p) {
+    svg.querySelector('.ed-ghost')?.remove();
+    if (!p || tool === 'select' || tool === 'cut' || tool === 'trim' || (pen && pen.points.length)) return;
+    const g = add('g', { class: 'ed-ghost' });
+    const look = { stroke: '#1a1512', 'stroke-width': 2 * k, fill: '#1a151222' };
+    if (BLOCKS.includes(tool)) {
+      const [[x0, y0], [x1, y1]] = usualBlock(tool, p);
+      if (tool === 'circle') add('ellipse', { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rx: (x1 - x0) / 2, ry: (y1 - y0) / 2, ...look }, g);
+      else add('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, ...look }, g);
+      if (tool === 'stairs') for (let i = 1; i < 8; i += 1) add('line', { x1: x0, x2: x1, y1: y0 + ((y1 - y0) * i) / 8, y2: y0 + ((y1 - y0) * i) / 8, stroke: '#1a1512', 'stroke-width': k }, g);
+    } else if (tool === 'text') plate(g, ['TEXT'], p[0], p[1], 16 * Math.max(1, k), colour || '#8e2fc4');
+    else if (tool === 'shape') add('circle', { cx: p[0], cy: p[1], r: 6 * k, ...look, fill: '#fff' }, g);
+    else {
+      const [a, b] = usualLine(tool, p) || [[p[0] - 20 * k, p[1]], [p[0] + 20 * k, p[1]]];
+      const kind = tool === 'entrance' ? 'door' : tool;
+      const [[x1, y1], [x2, y2]] = [a, b].map((q) => [q[0] / W, q[1] / H]);
+      drawLine({ id: '', kind, x1, y1, x2, y2, entrance: tool === 'entrance' }, g);
     }
   }
 
@@ -556,15 +646,14 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   function finishLine(from, to, clicked) {
     const kind = tool === 'entrance' ? 'door' : tool;
     let [a, b] = [from, to];
-    if (kind !== 'wall' && kind !== 'dim') {
-      const near = clicked ? wallAt(from, reach()) : wallAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], reach(), side(a, b).dir);
-      if (!near && clicked) { hint('Click closer to a wall, or drag along it.'); return null; }
-      if (near && clicked) {
-        const wide = kind === 'gap' ? near.s.length : Math.min(USUAL[tool] * perMetre(), near.s.length * 0.9);
-        const start = clamp(near.t - wide / 2, 0, near.s.length - wide);
-        [a, b] = [onWall(near.s, start), onWall(near.s, start + wide)];
-      } else if (near) [a, b] = [a, b].map((p) => onWall(near.s, clamp(along(near.s, p).t, 0, near.s.length)));
-    } else if (clicked) { hint(TOOLS.find(([id]) => id === tool)[2]); return null; }
+    if (clicked) {
+      const usual = usualLine(tool, from);
+      if (!usual) { hint('Tap closer to a wall, or drag along it.'); return null; }
+      [a, b] = usual;
+    } else if (kind !== 'wall' && kind !== 'dim') {
+      const near = wallAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], reach(), side(a, b).dir);
+      if (near) [a, b] = [a, b].map((p) => onWall(near.s, clamp(along(near.s, p).t, 0, near.s.length)));
+    }
     if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 2) return null;
     remember();
     const [p, q] = [share(a), share(b)];
@@ -932,12 +1021,17 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       hint();
       return;
     }
+    if (e.target.closest('[data-done]')) { letGo(); return; }
     if (tool === 'select') {
       // The marks are drawn anew at every press, so the browser itself never sees a double-click on one.
       const twice = pressed && e.timeStamp - pressed.time < 400 && far(from, pressed.at) < 6 * k;
-      pressed = twice ? null : { time: e.timeStamp, at: from };
-      if (twice && sel && sel.kind === 'room') {
-        const i = pointsOf(selected()).findIndex((q) => far(from, q) < 10 * k);
+      // The first press of the two may just have set the block it is meant for.
+      const one = twice && (sel || pressed.was);
+      pressed = twice ? null : { time: e.timeStamp, at: from, was: sel };
+      const room = one && one.kind === 'room' && floor().rooms.find((r) => r.id === one.id);
+      if (room && sidesOf(pointsOf(room)).some((s) => { const on = along(s, from); return Math.abs(on.off) < 12 * k && on.t > -10 * k && on.t < s.length + 10 * k; })) {
+        select(one);
+        const i = pointsOf(room).findIndex((q) => far(from, q) < 10 * k);
         if (i >= 0) removeCorner(i); else cutHere(from);
         return undefined;
       }
@@ -949,8 +1043,9 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
         ghost = cutting === 'cut' ? [from, to] : null;
         draw();
         if (cutting === 'trim') add('rect', { x: Math.min(from[0], to[0]), y: Math.min(from[1], to[1]), width: Math.abs(to[0] - from[0]), height: Math.abs(to[1] - from[1]), stroke: '#d23c3c', 'stroke-width': 2 * k, fill: '#d23c3c33', 'stroke-dasharray': `${6 * k} ${4 * k}` });
-      }, (to, moved) => {
+      }, (to, moved, lost) => {
         ghost = null;
+        if (lost) { draw(); return; }
         if (cutting === 'trim') { if (moved) trimBox(from, to); else hint(); } else if (moved) cutAcross(from, to); else cutHere(from);
       });
       return;
@@ -968,22 +1063,25 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
         else add('rect', { x: Math.min(from[0], end[0]), y: Math.min(from[1], end[1]), width: Math.abs(end[0] - from[0]), height: Math.abs(end[1] - from[1]), ...shape });
         plate(svg, [showLength(Math.abs(end[0] - from[0]) / perMetre(), ui.unit) + ' × ' + showLength(Math.abs(end[1] - from[1]) / perMetre(), ui.unit)], end[0], end[1] - 18 * k, 11 * k, '#1a1512');
       }
-    }, (to, moved) => {
+    }, (to, moved, lost) => {
       ghost = null;
       let made = null;
+      if (lost) { draw(); return; }
       if (BLOCKS.includes(making)) {
-        if (Math.abs(to[0] - from[0]) > 2 * k && Math.abs(to[1] - from[1]) > 2 * k) made = finishBlock(from, to);
+        if (!moved) made = finishBlock(...usualBlock(making, from));
+        else if (Math.abs(to[0] - from[0]) > 2 * k && Math.abs(to[1] - from[1]) > 2 * k) made = finishBlock(from, to);
         else hint(TOOLS.find(([id]) => id === making)[2]);
       } else if (making === 'text') made = finishNote(from, to, !moved);
       else made = finishLine(from, making === 'wall' || making === 'gap' ? straighten(from, to) : to, !moved);
       if (!made) { draw(); return; }
       select(made);
-      // Walls, doors and columns usually come several at a time; the rest need their details next.
-      if (['wall', 'gap', 'door', 'window', 'column'].includes(making)) { draw(); panel(); } else { setTool('select'); panel(true); }
+      // One pick of a tool is one mark: it stays open to be adjusted, and the next tap elsewhere sets it.
+      setTool('select');
+      panel(!['wall', 'gap', 'door', 'window', 'column'].includes(making));
     });
   }
 
-  /** Run `move` while the pointer is down, then `done`; a shaky click is not a drag. */
+  /** Run `move` while the pointer is down, then `done`; a shaky click is not a drag. `lost` is a press the browser took over. */
   function follow(pressed, move, done) {
     const gesture = new AbortController();
     let moved = false;
@@ -994,7 +1092,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       move(at(e));
     }, listen);
     window.addEventListener('pointerup', (e) => { gesture.abort(); done(at(e), moved); }, listen);
-    window.addEventListener('pointercancel', (e) => { gesture.abort(); done(at(e), moved); }, listen);
+    window.addEventListener('pointercancel', (e) => { gesture.abort(); done(at(e), moved, true); }, listen);
   }
 
   /** Select what is under the pointer, and move or reshape it with the drag. */
@@ -1003,6 +1101,8 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     const before = snapshot();
     let item = null;
     let move = null;
+    /** Only a mark that is already open moves: one that was set stays put until it is tapped. */
+    let open = true;
     /** What is left to do once the drag is over. */
     let settle = () => {};
     if (e.target.classList.contains('ed-handle')) {
@@ -1071,8 +1171,10 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       }
     } else {
       const g = e.target.closest('.ed-item');
-      if (!g) { select(null); draw(); panel(); return; }
-      if (e.shiftKey) { together(g); return; }
+      if (g && e.shiftKey) { together(g); return; }
+      open = !!g && g.classList.contains('on');
+      if (!open && (sel || group.length)) { letGo(); return; }
+      if (!g) return;
       if (g.dataset.line) {
         let line = floor().lines.find((l) => l.id === g.dataset.line);
         if (!line) line = adopt(readOpenings().find((l) => l.id === g.dataset.line));
@@ -1112,7 +1214,14 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     }
     draw();
     panel();
-    follow(e, (to) => { move(to); draw(); }, (to, moved) => { if (moved) settle(); if (moved || snapshot() !== before) remember(before); draw(); panel(); });
+    const tapped = !e.target.classList.contains('ed-handle');
+    follow(e, (to) => { if (open) { move(to); draw(); } }, (to, moved, lost) => {
+      if (moved && open) settle();
+      if (snapshot() !== before) remember(before);
+      if (open && tapped && !moved && !lost) { letGo(); return; }
+      draw();
+      panel();
+    });
   }
 
   /** Shift-click: take one more mark of the same kind into the selection, or leave it out. */
@@ -1142,6 +1251,8 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     tool = next;
     pen = next === 'shape' ? { kind: 'shape', points: [], at: null } : null;
     svg.classList.toggle('drawing', next !== 'select');
+    // Taking up a new shape sets the one that was open; the cutting tools work on it.
+    if (!['select', 'cut', 'trim'].includes(next) && (sel || group.length)) { select(null); panel(); }
     host.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('selected', b.dataset.tool === next));
     hint();
     draw();
@@ -1219,7 +1330,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     $('side').innerHTML = (f.scaleSet === false ? '<p class="ask"><b>Set the scale first.</b> Choose Dimension, drag along any length written on the plan, and type it. Sizes are a guess until then.</p>' : '') +
       (f.entranceQuestion ? '<p class="ask"><b>AI asks:</b> ' + esc(f.entranceQuestion) + '</p>' : '') +
       (!body && f.unsure && f.unsure.length ? '<p class="ask"><b>AI is not sure about:</b><br>' + f.unsure.map(esc).join('<br>') + '</p>' : '') +
-      (body ? '<div class="edit">' + body + '</div>' : field('Name of this floor', '<input data-edit="floorName" maxlength="80" value="' + esc(f.name) + '">')) +
+      (body ? '<div class="edit"><button type="button" class="ed-set" data-do="done">✓ Done</button>' + body + '</div>' : field('Name of this floor', '<input data-edit="floorName" maxlength="80" value="' + esc(f.name) + '">')) +
       '<div class="legend-list">' + f.rooms.slice().sort((a, b) => (b.question ? 1 : 0) - (a.question ? 1 : 0))
         .map((r) => '<button type="button" class="legend ' + (isOn('room', r.id) ? 'on' : '') + '" data-pick="' + esc(r.id) + '"><i style="background:' + r.color + '"></i>' + (r.question ? '? ' : '') + esc(r.name) + '<small>' + esc(showLength(r.w, ui.unit) + ' × ' + showLength(r.d, ui.unit)) + '</small></button>').join('') + '</div>';
     if ((item && item.color) || colour) $('edColour').value = (item && item.color) || colour;
@@ -1350,10 +1461,11 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   const listen = { signal: off.signal };
   svg.addEventListener('pointerdown', press, listen);
   svg.addEventListener('pointermove', (e) => {
-    if (!pen || !pen.points.length) return;
+    if (!pen || !pen.points.length) { if (!e.buttons && e.pointerType !== 'touch') carry(at(e)); return; }
     pen.at = straighten(pen.points[pen.points.length - 1], at(e));
     draw();
   }, listen);
+  svg.addEventListener('pointerleave', () => carry(null), listen);
   // A button must not take the focus first: that would redraw the panel under
   // the click. What was being typed is kept, then the button does its work.
   host.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); }, listen);
@@ -1363,10 +1475,17 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   host.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.tool) { setTool(b.dataset.tool); return; }
+    if (b.dataset.tool) {
+      // The same picture again, or the arrow, puts the tool down.
+      const next = b.dataset.tool === tool ? 'select' : b.dataset.tool;
+      setTool(next);
+      if (next === 'select' && (sel || group.length)) letGo();
+      return;
+    }
+    if (b.dataset.do === 'done') { letGo(); return; }
     if (b.dataset.pen === 'finish') finishPen();
     if (b.dataset.pen === 'cancel') { setTool('select'); return; }
-    if (b.dataset.pick) { select({ kind: 'room', id: b.dataset.pick }); draw(); panel(); }
+    if (b.dataset.pick) { setTool('select'); select({ kind: 'room', id: b.dataset.pick }); draw(); panel(); }
     if (b.dataset.do || b.dataset.set) act(b);
   }, listen);
   $('side').addEventListener('change', (e) => { if (e.target.dataset.edit) edit(e.target); }, listen);
@@ -1401,12 +1520,21 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     panel();
   }, listen);
   window.addEventListener('keydown', (e) => {
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
+    const field = document.activeElement;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(field && field.tagName)) {
+      if (e.key !== 'Escape' || !$('side').contains(field)) return;
+      // What was typed is kept, and the mark is set.
+      field.blur();
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) travel(redo, undo); else travel(undo, redo); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { if (selected()) { e.preventDefault(); duplicate(); } }
     else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected() || group.length) { e.preventDefault(); removeSelected(); } }
-    else if (e.key === 'Escape') setTool('select');
     else if (e.key === 'Enter' && pen) finishPen();
+    else if (e.key === 'Escape' || e.key === 'Enter') {
+      const open = tool === 'select' && !pen && (sel || group.length);
+      if (e.key === 'Escape') setTool('select');
+      if (open) letGo();
+    }
   }, listen);
   const resized = new ResizeObserver(draw);
   resized.observe(sheet);
