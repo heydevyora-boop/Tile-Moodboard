@@ -39,12 +39,23 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   // The drawing buffer is kept so a view can be saved for the photo render.
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.95;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   host.appendChild(renderer.domElement);
+
+  // Colour grading: exposure is the renderer's own tone-mapping control;
+  // contrast/saturation/brightness are a CSS filter on the canvas, cheap
+  // and good enough for a studio preview without a post-process pipeline.
+  const clamp01 = (n, lo, hi, fallback) => { const v = Number(n); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback; };
+  const grading = { exposure: 0.95, contrast: 1, saturation: 1, brightness: 1 };
+  function cssFilter() { return `contrast(${grading.contrast}) saturate(${grading.saturation}) brightness(${grading.brightness})`; }
+  function applyGrading() {
+    renderer.toneMappingExposure = grading.exposure;
+    renderer.domElement.style.filter = cssFilter();
+  }
+  applyGrading();
 
   const scene = new THREE.Scene();
   // A real sky: blue overhead, pale at the horizon.
@@ -621,6 +632,15 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     refresh() { build(); },
     setAutoRotate(on) { controls.autoRotate = on; },
     onPick(fn) { picked = fn; },
+    /** Any subset of { exposure, contrast, saturation, brightness }; unset ones keep their current value. */
+    setColorGrading(next = {}) {
+      grading.exposure = clamp01(next.exposure, 0.2, 2.5, grading.exposure);
+      grading.contrast = clamp01(next.contrast, 0.5, 1.5, grading.contrast);
+      grading.saturation = clamp01(next.saturation, 0, 2, grading.saturation);
+      grading.brightness = clamp01(next.brightness, 0.5, 1.5, grading.brightness);
+      applyGrading();
+    },
+    getColorGrading() { return { ...grading }; },
     /** An eye-level picture of one space, as the photo render's starting point. */
     async snapshotRoom(id) {
       const before = { mode, focusId };
@@ -638,7 +658,11 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       small.height = 720;
       const source = renderer.domElement;
       const scale = Math.max(1280 / source.width, 720 / source.height);
-      small.getContext('2d').drawImage(source, (1280 - source.width * scale) / 2, (720 - source.height * scale) / 2, source.width * scale, source.height * scale);
+      const ctx2d = small.getContext('2d');
+      // The canvas's own pixels never carry the CSS grading; apply it here too,
+      // so a saved photo matches what the studio sees on screen.
+      ctx2d.filter = cssFilter();
+      ctx2d.drawImage(source, (1280 - source.width * scale) / 2, (720 - source.height * scale) / 2, source.width * scale, source.height * scale);
       const data = small.toDataURL('image/jpeg', 0.88).split(',')[1];
       setMode(before.mode);
       focusId = before.focusId;
