@@ -18,12 +18,15 @@ const OUTDOOR = new Set(['balcony', 'parking', 'garden']);
 const NO_WALLS = new Set(['furniture', 'sitting', 'lobby']);
 const EYE = 1.55;
 const OPEN_PLAN = new Set(['vanity']);
+const COLUMN_SHAPES = ['square', 'rect', 'circular'];
 
 const flat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
 const M = {
   wall: flat('#efe9df'), cap: flat('#b9ad9a'), wood: flat('#8a6440'), dark: flat('#3b332c'),
   fabric: flat('#c9bba6'), white: flat('#f6f4ef', { roughness: 0.35 }), metal: flat('#9aa0a6', { metalness: 0.6, roughness: 0.35 }),
   glass: flat('#a9d3e6', { transparent: true, opacity: 0.35 }), green: flat('#5d7f4c'), accent: flat('#8a6a3b'),
+  entrance: flat('#c9a227', { roughness: 0.3, metalness: 0.35 }), entranceMat: flat('#8a5a34', { roughness: 0.9 }),
+  column: flat('#bdb6a6', { roughness: 0.55 }),
 };
 
 /** "600x1200", "600 X 1200 mm" -> metres. */
@@ -193,6 +196,18 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       piece(hole.from, hole.to, 0, hole.y0);
       piece(hole.from, hole.to, hole.y1, WALL_HEIGHT);
       if (hole.glass) box(wall, hole.to - hole.from, hole.y1 - hole.y0, 0.02, M.glass, (hole.from + hole.to) / 2 - length / 2, hole.y0, -THICK / 2);
+      if (hole.entrance) {
+        // The building's main entrance reads differently from any other door:
+        // a bright frame, and a mat just inside so it also stands out from above.
+        const doorW = hole.to - hole.from;
+        const mid = (hole.from + hole.to) / 2 - length / 2;
+        for (const side of [-1, 1]) box(wall, 0.05, hole.y1, THICK + 0.02, M.entrance, mid + side * (doorW / 2 + 0.02), 0, -THICK / 2);
+        box(wall, doorW + 0.14, 0.05, THICK + 0.02, M.entrance, mid, hole.y1, -THICK / 2);
+        const mat = surface(doorW + 0.3, 0.5, M.entranceMat);
+        mat.rotation.x = -Math.PI / 2;
+        mat.position.set(mid, 0.004, 0.3);
+        wall.add(mat);
+      }
       cursor = hole.to;
     }
     piece(cursor, length, 0, WALL_HEIGHT);
@@ -352,7 +367,41 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   const look = { yaw: 0, pitch: -0.08 };
   let glide = null;
 
-  const rooms = () => (layout.floors[floorIndex] || layout.floors[0]).rooms;
+  const currentFloor = () => layout.floors[floorIndex] || layout.floors[0];
+  const rooms = () => currentFloor().rooms;
+
+  /** Does a column's plan footprint fall inside a room's? */
+  function overlapsRoom(column, room) {
+    return column.x < room.x + room.w && column.x + column.w > room.x
+      && column.y < room.y + room.d && column.y + column.d > room.y;
+  }
+
+  /** Every column on the floor, as one GPU-instanced mesh per shape. */
+  function buildColumns(floor, focusRoom) {
+    const columns = (floor.columns || []).filter((c) => !focusRoom || overlapsRoom(c, focusRoom));
+    if (!columns.length) return null;
+    const group = new THREE.Group();
+    const height = floor.wallHeight || WALL_HEIGHT;
+    for (const shape of COLUMN_SHAPES) {
+      const list = columns.filter((c) => c.shape === shape);
+      if (!list.length) continue;
+      const geometry = shape === 'circular' ? new THREE.CylinderGeometry(0.5, 0.5, 1, 20) : new THREE.BoxGeometry(1, 1, 1);
+      const mesh = new THREE.InstancedMesh(geometry, M.column, list.length);
+      mesh.castShadow = mesh.receiveShadow = true;
+      const m = new THREE.Matrix4();
+      list.forEach((c, i) => {
+        const diameter = (c.w + c.d) / 2;
+        const sx = shape === 'circular' ? diameter : c.w;
+        const sz = shape === 'circular' ? diameter : c.d;
+        m.makeScale(sx, height, sz);
+        m.setPosition(c.x + c.w / 2, height / 2, c.y + c.d / 2);
+        mesh.setMatrixAt(i, m);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      group.add(mesh);
+    }
+    return group;
+  }
 
   function build() {
     if (model) {
@@ -402,6 +451,10 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       }
       model.add(group);
     }
+    const floor = currentFloor();
+    const focusRoom = focusId ? rooms().find((r) => r.id === focusId) : null;
+    const columns = buildColumns(floor, focusRoom);
+    if (columns) model.add(columns);
     scene.add(model);
   }
 
