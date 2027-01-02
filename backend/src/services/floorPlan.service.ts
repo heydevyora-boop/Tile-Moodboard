@@ -35,11 +35,22 @@ export type RoomType = (typeof ROOM_TYPES)[number];
 const SIDES = ['north', 'south', 'east', 'west'] as const;
 type Side = (typeof SIDES)[number];
 
+/**
+ * Where a measurement came from. Never presented as more certain than this:
+ * a default is shown as a default, not as something read off the drawing.
+ */
+export type DataStatus = 'drawing_verified' | 'user_confirmed' | 'default_applied';
+
 export interface Opening {
   wall: Side;
   /** Centre of the opening along that wall, 0..1. */
   at: number;
   width: number;
+  /** Only set when the drawing shows a door swing arc. */
+  swing?: 'in' | 'out';
+  hand?: 'left' | 'right';
+  /** At most one door per floor; the building's primary entrance. */
+  entrance?: boolean;
 }
 
 export interface Room {
@@ -68,12 +79,28 @@ export interface Room {
   pattern: (typeof PATTERNS)[number];
   /** The studio's answers that guide the AI's choice of tiles. */
   brief: Brief;
+  /** Where this room's w/d came from. */
+  status: DataStatus;
 }
 
 export const PATTERNS = ['straight', 'brick', 'diagonal'] as const;
+export const COLUMN_SHAPES = ['square', 'rect', 'circular'] as const;
+export type ColumnShape = (typeof COLUMN_SHAPES)[number];
 
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Brief { themes: string[]; colours: string[]; size: string; note: string; match: boolean }
+
+export interface Column {
+  id: string;
+  shape: ColumnShape;
+  /** Position and plan size, metres; for "circular" w and d are the diameter. */
+  x: number;
+  y: number;
+  w: number;
+  d: number;
+  box: Box | null;
+  status: DataStatus;
+}
 
 export interface Floor {
   name: string;
@@ -83,6 +110,15 @@ export interface Floor {
   scale: number | null;
   aspect: number;
   rooms: Room[];
+  columns: Column[];
+  /** Metres. Not read off every drawing, so these default when absent. */
+  wallHeight: number;
+  wallThickness: number;
+  /** Finished floor level, metres relative to the ground floor's FFL. */
+  ffl: number;
+  levelsStatus: DataStatus;
+  /** Set only when no door could be told apart as the main entrance. */
+  entranceQuestion: string;
 }
 
 export interface Layout {
@@ -114,16 +150,24 @@ const READ_PLAN = `
 You are reading an architect's or interior designer's FLOOR PLAN drawing(s), residential or commercial. Mark up every space so a studio can check it and a 3D model can be built.
 
 Return ONLY JSON:
-{"floors":[{"page":0,"name":"Ground Floor","rooms":[{"name":"Master Bedroom","type":"bedroom","box":[100,80,420,360],"w":3.6,"d":4.2,
-"question":"","doors":[{"wall":"south","at":0.5,"width":0.9}],"windows":[{"wall":"north","at":0.5,"width":1.5}]}]}]}
+{"floors":[{"page":0,"name":"Ground Floor","wallHeight":2.8,"wallThickness":0.15,"ffl":0,"entranceQuestion":"",
+"columns":[{"shape":"square","box":[60,40,90,70],"w":0.3,"d":0.3}],
+"rooms":[{"name":"Master Bedroom","type":"bedroom","box":[100,80,420,360],"w":3.6,"d":4.2,"dimensionSource":"written",
+"question":"","doors":[{"wall":"south","at":0.5,"width":0.9,"entrance":false}],"windows":[{"wall":"north","at":0.5,"width":1.5}]}]}]}
 
 Rules:
 - "page" is the index of the attached file the floor is drawn on, starting at 0. One entry per floor shown.
-- "box" is [ymin, xmin, ymax, xmax] of the space on that drawing, each 0..1000 of the whole image. Follow the inner face of its walls exactly.
+- "box" is [ymin, xmin, ymax, xmax] of the space or object on that drawing, each 0..1000 of the whole image. Follow the inner face of walls exactly.
 - "type" is one of: ${ROOM_TYPES.join(', ')}. A washroom or toilet is "bathroom"; veranda, terrace or sit-out "balcony"; a porch or car space "parking"; a wash-basin counter area "vanity"; fixed furniture, counters and panels (for example ceiling cassette panels) "furniture".
-- w and d are the space's left-right and top-bottom size in METRES, from the written dimensions (convert feet/inches, mm, cm); estimate if none are written.
+- w and d are the space's left-right and top-bottom size in METRES, from the written dimensions (convert feet/inches, mm, cm); estimate if none are written. Set "dimensionSource" to "written" when you read an actual printed dimension for that space, or "estimated" when you worked it out from the drawing's scale or proportions instead. Never mark an estimate as "written".
 - If you cannot tell what a space or a drawn shape is, still include it with type "other" and put a short question for the studio in "question". Never guess silently and never invent a space that is not drawn.
 - "north" is the top wall on the drawing. "at" is the centre of an opening along the wall, 0 (left or top end) to 1.
+
+COLUMNS: list every structural column as its own entry in "columns" (not inside a room), each with "shape" ("square", "rect" or "circular"), its "box" on the drawing, and its real size in metres ("w"/"d"; for "circular" both are the diameter). Use the column's drawn shape, hatching and dimensions, never a red marking or a furniture symbol alone, to decide it is a column. Do not include beams: only mark what is actually drawn as a column on a floor plan.
+
+MAIN ENTRANCE: across the WHOLE floor, at most one door anywhere may have "entrance":true -- the building's primary, publicly-used entry, judged by which exterior door connects to the main approach, reception, lobby or entry circulation. An exterior door to a service yard, balcony or back alley is not automatically the entrance. If you can tell the door's swing, also set "swing" ("in" opens into the room, "out" opens away from it) and "hand" ("left" or "right", the side the hinge is on, facing the door from outside). If you cannot confidently single out the main entrance, leave every door's "entrance" unset (or false) and instead put one short question in the floor's "entranceQuestion"; never mark more than one door as the entrance and never guess the swing or hand if the drawing does not show it.
+
+LEVELS: "wallHeight" and "wallThickness" are metres, only when the drawing actually states them (a section, a note, or a dimensioned wall) -- omit them otherwise and the studio's own defaults will be used. "ffl" is the floor's finished-floor level in metres relative to the ground floor, only when marked (for example "FFL +3.00"); omit it for an ordinary floor with no stated level.
 - If the drawing is not a floor plan, return {"floors":[]}.
 `.trim();
 
@@ -145,11 +189,72 @@ function openings(value: unknown): Opening[] {
   return value
     .filter((o) => o && SIDES.includes((o as Opening).wall))
     .slice(0, 8)
-    .map((o) => ({
-      wall: (o as Opening).wall,
-      at: num((o as Opening).at, 0.5, 0, 1),
-      width: num((o as Opening).width, 0.9, 0.4, 6),
-    }));
+    .map((o) => {
+      const raw = o as Opening;
+      const opening: Opening = {
+        wall: raw.wall,
+        at: num(raw.at, 0.5, 0, 1),
+        width: num(raw.width, 0.9, 0.4, 6),
+      };
+      if (raw.swing === 'in' || raw.swing === 'out') opening.swing = raw.swing;
+      if (raw.hand === 'left' || raw.hand === 'right') opening.hand = raw.hand;
+      if (raw.entrance === true) opening.entrance = true;
+      return opening;
+    });
+}
+
+/** At most one door on a floor is ever the main entrance. */
+function enforceSingleEntrance(rooms: Room[]): void {
+  let found = false;
+  for (const room of rooms) {
+    for (const door of room.doors) {
+      if (!door.entrance) continue;
+      if (found) door.entrance = false;
+      else found = true;
+    }
+  }
+}
+
+/**
+ * Never more certain than the evidence: a value read straight off the
+ * drawing is "drawing_verified", a studio save is "user_confirmed", and
+ * anything else -- including re-reading a value already carrying one of
+ * these statuses -- keeps or falls back to "default_applied".
+ */
+function statusOf(existing: unknown, origin: 'ai' | 'user', writtenEvidence: boolean): DataStatus {
+  if (origin === 'user') return 'user_confirmed';
+  if (existing === 'drawing_verified' || existing === 'user_confirmed' || existing === 'default_applied') return existing;
+  return writtenEvidence ? 'drawing_verified' : 'default_applied';
+}
+
+const MAX_COLUMNS_PER_FLOOR = 80;
+
+function parseColumns(value: unknown, scale: number | null, aspect: number, origin: 'ai' | 'user'): Column[] {
+  if (!Array.isArray(value)) return [];
+  let counter = 0;
+  return value
+    .filter((c) => c && typeof c === 'object')
+    .slice(0, MAX_COLUMNS_PER_FLOOR)
+    .map((c: Record<string, unknown>) => {
+      counter += 1;
+      const id = typeof c.id === 'string' && /^[\w-]{1,40}$/.test(c.id) ? c.id : `col${counter}`;
+      const shape = (COLUMN_SHAPES as readonly string[]).includes(c.shape as string) ? (c.shape as ColumnShape) : 'square';
+      const marked = box(c.box);
+      const at = marked && scale
+        ? { x: marked.x * scale, y: (marked.y / aspect) * scale, w: marked.w * scale, d: (marked.h / aspect) * scale }
+        : c;
+      const writtenEvidence = marked !== null || [c.w, c.d].every((n) => Number.isFinite(Number(n)));
+      return {
+        id,
+        shape,
+        x: num((at as Record<string, unknown>).x, 0, 0, 500),
+        y: num((at as Record<string, unknown>).y, 0, 0, 500),
+        w: num((at as Record<string, unknown>).w, 0.3, 0.05, 3),
+        d: num((at as Record<string, unknown>).d, 0.3, 0.05, 3),
+        box: marked,
+        status: statusOf(c.status, origin, writtenEvidence),
+      };
+    });
 }
 
 function ids(value: unknown): string[] {
@@ -168,7 +273,7 @@ function words(value: unknown): string[] {
   return Array.isArray(value) ? value.map((v) => text(v, '')).filter(Boolean).slice(0, 6) : [];
 }
 
-export function normaliseLayout(raw: unknown): Layout {
+export function normaliseLayout(raw: unknown, origin: 'ai' | 'user' = 'ai'): Layout {
   const floors = (raw as Layout | null)?.floors;
   if (!Array.isArray(floors)) return { floors: [] };
   let counter = 0;
@@ -178,67 +283,97 @@ export function normaliseLayout(raw: unknown): Layout {
     floors: floors.slice(0, MAX_FLOORS).map((floor, f) => {
       const scale = Number(floor?.scale) > 0 ? Number(floor.scale) : null;
       const aspect = Number(floor?.aspect) > 0 ? Number(floor.aspect) : 1;
+      const rooms = (Array.isArray(floor?.rooms) ? floor.rooms : [])
+        .filter((r) => r && typeof r === 'object')
+        .slice(0, MAX_ROOMS_PER_FLOOR)
+        .map((r) => {
+          counter += 1;
+          let id = typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id) ? r.id : `r${counter}`;
+          while (seen.has(id)) id = `${id}-${counter}`;
+          seen.add(id);
+          const type: RoomType = ROOM_TYPES.includes(r.type) ? r.type : 'other';
+          const marked = box(r.box);
+          // The marked box is the truth where there is one: moving it on
+          // the drawing moves the space in 3D.
+          const at = marked && scale
+            ? { x: marked.x * scale, y: (marked.y / aspect) * scale, w: marked.w * scale, d: (marked.h / aspect) * scale }
+            : r;
+          return {
+            id,
+            name: text(r.name, `Space ${counter}`),
+            type,
+            x: num(at.x, 0, 0, 500),
+            y: num(at.y, 0, 0, 500),
+            w: num(at.w, 3, 0.2, 200),
+            d: num(at.d, 3, 0.2, 200),
+            box: marked,
+            color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : TYPE_COLOURS[type],
+            question: String(r.question ?? '').slice(0, 200),
+            doors: openings(r.doors),
+            windows: openings(r.windows),
+            floorTileId: typeof r.floorTileId === 'string' ? r.floorTileId : null,
+            wallTileId: typeof r.wallTileId === 'string' ? r.wallTileId : null,
+            floorOptions: ids(r.floorOptions),
+            wallOptions: ids(r.wallOptions),
+            spacer: num(r.spacer, 2, 0, 12),
+            grout: /^#[0-9a-f]{6}$/i.test(r.grout) ? r.grout : '#b9b0a2',
+            pattern: PATTERNS.includes(r.pattern) ? r.pattern : 'straight',
+            brief: {
+              themes: words(r.brief?.themes),
+              colours: words(r.brief?.colours),
+              size: String(r.brief?.size ?? '').slice(0, 30),
+              note: String(r.brief?.note ?? '').slice(0, 500),
+              match: r.brief?.match === true,
+            },
+            status: statusOf(r.status, origin, (r as unknown as Record<string, unknown>).dimensionSource === 'written'),
+          };
+        });
+      enforceSingleEntrance(rooms);
+      const hasWallHeight = floor?.wallHeight != null;
+      const hasWallThickness = floor?.wallThickness != null;
+      const hasFfl = floor?.ffl != null;
       return {
         name: text(floor?.name, `Floor ${f + 1}`),
         page: num(floor?.page, 0, 0, 3),
         scale,
         aspect,
-        rooms: (Array.isArray(floor?.rooms) ? floor.rooms : [])
-          .filter((r) => r && typeof r === 'object')
-          .slice(0, MAX_ROOMS_PER_FLOOR)
-          .map((r) => {
-            counter += 1;
-            let id = typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id) ? r.id : `r${counter}`;
-            while (seen.has(id)) id = `${id}-${counter}`;
-            seen.add(id);
-            const type: RoomType = ROOM_TYPES.includes(r.type) ? r.type : 'other';
-            const marked = box(r.box);
-            // The marked box is the truth where there is one: moving it on
-            // the drawing moves the space in 3D.
-            const at = marked && scale
-              ? { x: marked.x * scale, y: (marked.y / aspect) * scale, w: marked.w * scale, d: (marked.h / aspect) * scale }
-              : r;
-            return {
-              id,
-              name: text(r.name, `Space ${counter}`),
-              type,
-              x: num(at.x, 0, 0, 500),
-              y: num(at.y, 0, 0, 500),
-              w: num(at.w, 3, 0.2, 200),
-              d: num(at.d, 3, 0.2, 200),
-              box: marked,
-              color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : TYPE_COLOURS[type],
-              question: String(r.question ?? '').slice(0, 200),
-              doors: openings(r.doors),
-              windows: openings(r.windows),
-              floorTileId: typeof r.floorTileId === 'string' ? r.floorTileId : null,
-              wallTileId: typeof r.wallTileId === 'string' ? r.wallTileId : null,
-              floorOptions: ids(r.floorOptions),
-              wallOptions: ids(r.wallOptions),
-              spacer: num(r.spacer, 2, 0, 12),
-              grout: /^#[0-9a-f]{6}$/i.test(r.grout) ? r.grout : '#b9b0a2',
-              pattern: PATTERNS.includes(r.pattern) ? r.pattern : 'straight',
-              brief: {
-                themes: words(r.brief?.themes),
-                colours: words(r.brief?.colours),
-                size: String(r.brief?.size ?? '').slice(0, 30),
-                note: String(r.brief?.note ?? '').slice(0, 500),
-                match: r.brief?.match === true,
-              },
-            };
-          }),
+        rooms,
+        columns: parseColumns(floor?.columns, scale, aspect, origin),
+        wallHeight: num(floor?.wallHeight, 2.8, 2.0, 6.0),
+        wallThickness: num(floor?.wallThickness, 0.15, 0.05, 0.5),
+        ffl: num(floor?.ffl, 0, -2, 20),
+        levelsStatus: statusOf(floor?.levelsStatus, origin, hasWallHeight || hasWallThickness || hasFfl),
+        entranceQuestion: text(floor?.entranceQuestion, ''),
       };
     }).filter((floor) => floor.rooms.length > 0),
   };
 }
 
 interface ReadRoom { box?: number[]; w?: number; d?: number; [key: string]: unknown }
+interface ReadColumn { box?: number[]; w?: number; d?: number; [key: string]: unknown }
+interface ReadFloor {
+  page?: number;
+  name?: string;
+  rooms?: ReadRoom[];
+  columns?: ReadColumn[];
+  wallHeight?: number;
+  wallThickness?: number;
+  ffl?: number;
+  levelsStatus?: string;
+  entranceQuestion?: string;
+}
 
 const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
+/** The model's [ymin,xmin,ymax,xmax]/1000 box, as the {x,y,w,h} box() expects. */
+function readBox(raw: number[] | undefined): Box | null {
+  const [y0, x0, y1, x1] = (raw ?? []).map((v) => Number(v) / 1000);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
 export async function analysePlan(files: PlanFile[], userId?: string, detail?: string): Promise<Layout> {
   const own = await instructionsFor(['floorplan.analyse']);
-  const raw = await geminiClient.generateJSON<{ floors?: Array<{ page?: number; name?: string; rooms?: ReadRoom[] }> }>(
+  const raw = await geminiClient.generateJSON<{ floors?: ReadFloor[] }>(
     own ? `${READ_PLAN}\n\nThe studio's own instructions:\n${own}` : READ_PLAN,
     {
       images: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
@@ -257,14 +392,17 @@ export async function analysePlan(files: PlanFile[], userId?: string, detail?: s
   const floors = (raw.floors ?? []).map((floor) => {
     const page = Math.min(files.length - 1, Math.max(0, Number(floor.page) || 0));
     const aspect = (files[page]?.width || 1) / (files[page]?.height || 1);
-    const rooms = (floor.rooms ?? []).map((room) => {
-      const [y0, x0, y1, x1] = (room.box ?? []).map((v) => Number(v) / 1000);
-      return { ...room, box: x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null };
-    });
+    const rooms = (floor.rooms ?? []).map((room) => ({ ...room, box: readBox(room.box) }));
     // One scale for the whole drawing, from every room's stated size.
     const scales = rooms.flatMap((r) => (r.box ? [Number(r.w) / r.box.w, (Number(r.d) / r.box.h) * aspect] : []))
       .filter((n) => Number.isFinite(n) && n > 0);
-    return { name: floor.name, page, aspect, scale: scales.length ? round(median(scales)) : null, rooms };
+    const scale = scales.length ? round(median(scales)) : null;
+    const columns = (floor.columns ?? []).map((column) => ({ ...column, box: readBox(column.box) }));
+    return {
+      name: floor.name, page, aspect, scale, rooms, columns,
+      wallHeight: floor.wallHeight, wallThickness: floor.wallThickness, ffl: floor.ffl,
+      entranceQuestion: floor.entranceQuestion,
+    };
   });
 
   const layout = normaliseLayout({ floors });

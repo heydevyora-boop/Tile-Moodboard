@@ -239,7 +239,7 @@ router.patch('/:id', catchAsync(async (req: Request, res: Response) => {
   const existing = await findPlan(String(req.params.id));
   let layout: floorPlan.Layout | undefined;
   if (body.layout !== undefined) {
-    layout = floorPlan.normaliseLayout(body.layout);
+    layout = floorPlan.normaliseLayout(body.layout, 'user');
     if (layout.floors.length === 0) throw AppError.badRequest('A plan needs at least one space.');
   }
   const row = await prisma.floorPlan.update({
