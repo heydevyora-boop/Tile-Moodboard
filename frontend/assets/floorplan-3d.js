@@ -12,6 +12,7 @@ import { RoomEnvironment } from './vendor/three/RoomEnvironment.js';
 import { RoundedBoxGeometry } from './vendor/three/RoundedBoxGeometry.js';
 import { Reflector } from './vendor/three/Reflector.js';
 import { GLTFExporter } from './vendor/three/exporters/GLTFExporter.js';
+import { outline, sidesOf, side as sideBetween, spanOn, innerRect, inside } from './floorplan-geometry.js';
 
 const WALL_HEIGHT = 2.8;
 const CUT_HEIGHT = 1.1;
@@ -20,6 +21,9 @@ const OUTDOOR = new Set(['balcony', 'parking', 'garden']);
 const NO_WALLS = new Set(['furniture', 'sitting', 'lobby']);
 const EYE = 1.55;
 const OPEN_PLAN = new Set(['vanity']);
+/** Metres: how far off a wall a line may be drawn and still belong to it. */
+const REACH = 0.4;
+const RISER = 0.17;
 const COLUMN_SHAPES = ['square', 'rect', 'circular'];
 
 const flat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
@@ -76,7 +80,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   // Soft indoor reflections, which is what makes a polished tile read as one.
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 64), new THREE.MeshStandardMaterial({ color: '#8fa870', roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: '#8fa870', roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.14;
   ground.receiveShadow = true;
@@ -177,21 +181,62 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     return mesh;
   }
 
-  /** One side of a room, with its doors and windows cut out of it. */
-  function buildWall(room, side, material) {
-    const horizontal = side === 'north' || side === 'south';
-    const length = horizontal ? room.w : room.d;
-    const wall = new THREE.Group();
-    const holes = [
-      ...room.doors.filter((o) => o.wall === side).map((o) => ({ ...o, y0: 0, y1: 2.1 })),
-      ...room.windows.filter((o) => o.wall === side).map((o) => ({ ...o, y0: 0.9, y1: 2.1, glass: true })),
-    ].map((o) => {
-      const width = Math.min(o.width, length * 0.9);
-      const from = Math.max(0, Math.min(length - width, o.at * length - width / 2));
-      return { ...o, from, to: from + width };
-    }).sort((a, b) => a.from - b.from);
+  /** A shape on the floor from points in metres, its UVs in metres too. */
+  function shapeOf(points, holes = []) {
+    const trace = (target, list) => { target.setFromPoints(list.map(([x, z]) => new THREE.Vector2(x, -z))); return target; };
+    const shape = trace(new THREE.Shape(), points);
+    shape.holes = holes.map((hole) => trace(new THREE.Path(), hole));
+    return shape;
+  }
 
-    // `a` runs along the wall from its west (or north) end.
+  /** A drawn line's ends, in metres. */
+  function metres(line) {
+    const floor = currentFloor();
+    const scale = floor.scale || 1;
+    return [[line.x1 * scale, (line.y1 / floor.aspect) * scale], [line.x2 * scale, (line.y2 / floor.aspect) * scale]];
+  }
+
+  /** What is cut out of one wall: openings read by the AI, and those drawn by hand. */
+  function holesOn(wall, room) {
+    const wanted = [];
+    for (const line of currentFloor().lines || []) {
+      if (!['gap', 'door', 'window'].includes(line.kind)) continue;
+      const span = spanOn(wall, ...metres(line), REACH);
+      if (span) wanted.push({ kind: line.kind, entrance: line.entrance, from: span[0], to: span[1] });
+    }
+    if (room && wall.name) {
+      // `at` is counted from the west or north end, whichever way the side is walked.
+      const backwards = wall.name === 'south' || wall.name === 'west';
+      for (const [kind, list] of [['door', room.doors], ['window', room.windows]]) {
+        for (const o of list.filter((item) => item.wall === wall.name)) {
+          const width = Math.min(o.width, wall.length * 0.9);
+          const from = Math.max(0, Math.min(wall.length - width, (backwards ? 1 - o.at : o.at) * wall.length - width / 2));
+          wanted.push({ kind, entrance: o.entrance, from, to: from + width });
+        }
+      }
+    }
+    // Where there is no wall there is no door in it; otherwise the first one drawn keeps its place.
+    const holes = [];
+    const order = { gap: 0, door: 1, window: 2 };
+    for (const hole of wanted.sort((a, b) => order[a.kind] - order[b.kind])) {
+      for (const other of holes) {
+        if (hole.to <= other.from || hole.from >= other.to) continue;
+        if (other.from - hole.from > hole.to - other.to) hole.to = other.from; else hole.from = other.to;
+      }
+      if (hole.to - hole.from < (hole.kind === 'gap' ? 0.02 : 0.3)) continue;
+      const [y0, y1] = { gap: [0, WALL_HEIGHT], door: [0, 2.1], window: [0.9, 2.1] }[hole.kind];
+      holes.push({ ...hole, y0, y1, glass: hole.kind === 'window' });
+    }
+    return holes.sort((a, b) => a.from - b.from);
+  }
+
+  /** One wall, with its doors, windows and gaps cut out of it. */
+  function buildWall(edge, material, room) {
+    const { length } = edge;
+    const wall = new THREE.Group();
+    const holes = holesOn(edge, room);
+
+    // `a` runs along the wall from its first end.
     const piece = (a0, a1, y0, y1) => {
       if (a1 - a0 < 0.01 || y1 - y0 < 0.01) return;
       const w = a1 - a0;
@@ -201,12 +246,18 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       const face = surface(w, h, material, a0, y0);
       face.position.set(mid, y0 + h / 2, 0.002);
       wall.add(face);
+      if (!room) {
+        // A wall standing on its own is seen from behind as well.
+        const behind = surface(w, h, material, a0, y0);
+        behind.rotation.y = Math.PI;
+        behind.position.set(mid, y0 + h / 2, -THICK - 0.002);
+        wall.add(behind);
+      }
       if (y1 === WALL_HEIGHT) box(wall, w, 0.03, THICK + 0.01, M.cap, mid, WALL_HEIGHT, -THICK / 2);
     };
 
     let cursor = 0;
     for (const hole of holes) {
-      if (hole.from < cursor) continue;
       piece(cursor, hole.from, 0, WALL_HEIGHT);
       piece(hole.from, hole.to, 0, hole.y0);
       piece(hole.from, hole.to, hole.y1, WALL_HEIGHT);
@@ -242,21 +293,44 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     }
     piece(cursor, length, 0, WALL_HEIGHT);
 
-    // Local +z faces into the room.
-    const place = {
-      north: [0, -room.d / 2, 0, 0, -1],
-      south: [0, room.d / 2, Math.PI, 0, 1],
-      west: [-room.w / 2, 0, Math.PI / 2, -1, 0],
-      east: [room.w / 2, 0, -Math.PI / 2, 1, 0],
-    }[side];
-    wall.position.set(place[0], 0, place[1]);
-    wall.rotation.y = place[2];
-    wall.userData.outward = new THREE.Vector3(place[3], 0, place[4]);
+    // Local +z faces into the room, which is on the right of each side.
+    const [dx, dz] = edge.dir;
+    wall.position.set((edge.a[0] + edge.b[0]) / 2, 0, (edge.a[1] + edge.b[1]) / 2);
+    wall.rotation.y = Math.atan2(-dz, dx);
+    wall.userData.outward = room ? new THREE.Vector3(dz, 0, -dx) : new THREE.Vector3();
     return wall;
   }
 
-  function furnish(group, room) {
-    const { w, d, type } = room;
+  /** Where a stair's walking line runs, in metres on the plan. */
+  const pathOf = (room) => room.stairs.path.map(([u, v]) => [room.x + u * room.w, room.y + v * room.d]);
+
+  /** Steps along the drawn walking line: rising for "up", into the floor for "down". */
+  function buildStairs(room) {
+    const group = new THREE.Group();
+    const path = pathOf(room);
+    const runs = path.slice(1).map((p, i) => sideBetween(path[i], p)).filter((r) => r.length > 0.05);
+    const total = runs.reduce((n, r) => n + r.length, 0);
+    if (!total) return { group, depth: 0 };
+    const steps = Math.max(3, Math.min(Math.floor(WALL_HEIGHT / RISER), Math.round(total / 0.28)));
+    const tread = total / steps;
+    const down = room.stairs.flow === 'down';
+    const straight = runs.length === 1;
+    const across = Math.abs(runs[0].dir[0]) > 0.7 ? room.d : room.w;
+    const width = straight ? Math.max(0.4, across - 0.1) : Math.max(0.6, Math.min(1.3, Math.min(room.w, room.d) * 0.3));
+    for (let i = 0; i < steps; i += 1) {
+      let t = (i + 0.5) * tread;
+      let run = runs[0];
+      for (const r of runs) { run = r; if (t <= r.length) break; if (r !== runs[runs.length - 1]) t -= r.length; }
+      // The step at a turn is a square landing, so no corner is left open.
+      const turn = !straight && ((t < tread && run !== runs[0]) || (run.length - t < tread && run !== runs[runs.length - 1]));
+      const height = down ? (steps - i) * RISER : (i + 1) * RISER;
+      const step = box(group, turn ? width : tread, height, width, M.wood, run.a[0] + run.dir[0] * t, down ? -steps * RISER - RISER : 0, run.a[1] + run.dir[1] * t);
+      step.rotation.y = Math.atan2(-run.dir[1], run.dir[0]);
+    }
+    return { group, depth: down ? (steps + 1) * RISER : 0 };
+  }
+
+  function furnish(group, { type, w, d }) {
     const back = -d / 2;
     const fit = (size, available) => Math.min(size, Math.max(0.3, available - 0.3));
     const add = (bw, bh, bd, mat, x, z, y = 0) => box(group, bw, bh, bd, mat, x, y, z);
@@ -388,7 +462,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     }
   }
 
-  let floorIndex = 0;
+  let floorIndex = Math.max(0, layout.floors.findIndex((f) => f.rooms.length));
   let focusId = null;
   let model = null;
   let walls = [];
@@ -440,26 +514,59 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     }
     model = new THREE.Group();
     walls = [];
+    // The openings that stairs going down leave in the floor.
+    const flights = new Map(rooms().filter((r) => r.type === 'staircase' && r.stairs && (!focusId || r.id === focusId)).map((r) => [r.id, buildStairs(r)]));
+    const pits = rooms().filter((r) => flights.get(r.id)?.depth).map((r) => ({ id: r.id, points: outline(r).map(([u, v]) => [r.x + u * r.w, r.y + v * r.d]) }));
     for (const room of rooms()) {
       if (focusId && room.id !== focusId) continue;
+      const points = outline(room).map(([u, v]) => [(u - 0.5) * room.w, (v - 0.5) * room.d]);
+      const sides = sidesOf(points);
+      const onPlan = (edge) => sideBetween(...[edge.a, edge.b].map(([x, z]) => [x + room.x + room.w / 2, z + room.y + room.d / 2]));
+      const stairs = flights.get(room.id);
+      const sunk = stairs && stairs.depth > 0;
+      // A hall around such stairs is open over them too.
+      const holes = pits.filter((pit) => pit.id !== room.id && pit.points.every(([x, z]) => inside(outline(room), (x - room.x) / room.w, (z - room.y) / room.d)))
+        .map((pit) => pit.points.map(([x, z]) => [x - room.x - room.w / 2, z - room.y - room.d / 2]));
+      const shaped = room.points || holes.length > 0;
       const group = new THREE.Group();
       group.position.set(room.x + room.w / 2, 0, room.y + room.d / 2);
       group.userData.roomId = room.id;
 
       const plain = room.type === 'garden' ? flat('#6f9a55') : flat(mode === 'top' && !room.floorTileId ? room.color : '#d9d0c1', { side: THREE.DoubleSide });
-      const floor = surface(room.w, room.d, tileMaterial(room.floorTileId, room, plain), room.x, room.y);
+      const floorMaterial = tileMaterial(room.floorTileId, room, plain);
+      let floor;
+      if (shaped) {
+        floor = new THREE.Mesh(new THREE.ShapeGeometry(shapeOf(points, holes)), floorMaterial);
+        floor.receiveShadow = true;
+      } else floor = surface(room.w, room.d, floorMaterial, room.x, room.y);
       floor.rotation.x = -Math.PI / 2;
       // Overlapping spaces (a vanity inside a passage) must not flicker.
       floor.position.y = OPEN_PLAN.has(room.type) ? 0.006 : 0.001;
       floor.userData.roomId = room.id;
       group.add(floor);
-      box(group, room.w, 0.12, room.d, M.cap, 0, -0.125, 0);
+      if (sunk) {
+        // Stairs going down: the floor opens, and the steps go into it.
+        floor.position.y = -stairs.depth;
+        for (const edge of sides) {
+          const lining = surface(edge.length, stairs.depth, M.wall);
+          lining.position.set((edge.a[0] + edge.b[0]) / 2, -stairs.depth / 2, (edge.a[1] + edge.b[1]) / 2);
+          lining.rotation.y = Math.atan2(-edge.dir[1], edge.dir[0]);
+          group.add(lining);
+        }
+      } else if (shaped) {
+        const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shapeOf(points, holes), { depth: 0.12, bevelEnabled: false }), M.cap);
+        slab.rotation.x = -Math.PI / 2;
+        slab.position.y = -0.125;
+        slab.castShadow = slab.receiveShadow = true;
+        group.add(slab);
+      } else box(group, room.w, 0.12, room.d, M.cap, 0, -0.125, 0);
+      if (stairs) model.add(stairs.group);
 
       // A real mirror reflection, blended low over the tile so the pattern
       // still reads; only for the one focused room -- each reflector is an
       // extra render pass, too costly to run for every room at once.
       if (focusId === room.id && isGlossy(room.floorTileId)) {
-        const reflector = new Reflector(new THREE.PlaneGeometry(room.w, room.d), { textureWidth: 512, textureHeight: 512, color: '#9c9488' });
+        const reflector = new Reflector(room.points ? new THREE.ShapeGeometry(shapeOf(points)) : new THREE.PlaneGeometry(room.w, room.d), { textureWidth: 512, textureHeight: 512, color: '#9c9488' });
         reflector.material.transparent = true;
         reflector.material.opacity = 0.14;
         reflector.material.depthWrite = false;
@@ -468,23 +575,44 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
         group.add(reflector);
       }
 
-      if (OUTDOOR.has(room.type)) {
-        for (const [bw, bd, x, z] of [[room.w, 0.06, 0, -room.d / 2], [room.w, 0.06, 0, room.d / 2], [0.06, room.d, -room.w / 2, 0], [0.06, room.d, room.w / 2, 0]]) {
-          box(group, bw, 0.05, bd, M.metal, x, 0.95, z);
+      // The studio's own answer wins over what the kind of space suggests.
+      const railed = OUTDOOR.has(room.type) && room.walls === undefined;
+      const walled = room.walls ?? (!OUTDOOR.has(room.type) && !NO_WALLS.has(room.type) && !(room.type === 'other' && room.question) && (!OPEN_PLAN.has(room.type) || !!focusId));
+      if (railed) {
+        for (const edge of sides) {
+          const turn = Math.atan2(-edge.dir[1], edge.dir[0]);
+          const open = holesOn({ ...onPlan(edge), name: edge.name }, room).filter((h) => h.kind !== 'window');
+          const place = (t) => [edge.a[0] + edge.dir[0] * t, edge.a[1] + edge.dir[1] * t];
+          let cursor = 0;
+          for (const stop of [...open, { from: edge.length, to: edge.length }]) {
+            if (stop.from - cursor > 0.05) {
+              const [x, z] = place((cursor + stop.from) / 2);
+              box(group, stop.from - cursor, 0.05, 0.06, M.metal, x, 0.95, z).rotation.y = turn;
+              // A round outline has many short sides; posts go on real corners only.
+              if (sides.length <= 12) for (const t of [cursor, stop.from]) { const [px, pz] = place(t); box(group, 0.07, 1, 0.07, M.metal, px, 0, pz); }
+            }
+            cursor = stop.to;
+          }
         }
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(group, 0.07, 1, 0.07, M.metal, sx * room.w / 2, 0, sz * room.d / 2);
-      } else if (!NO_WALLS.has(room.type) && !(room.type === 'other' && room.question) && (!OPEN_PLAN.has(room.type) || focusId)) {
+      } else if (walled) {
         const material = tileMaterial(room.wallTileId, room, M.wall);
-        for (const side of ['north', 'south', 'east', 'west']) {
-          const wall = buildWall(room, side, material);
+        for (const edge of sides) {
+          const wall = buildWall({ ...onPlan(edge), name: edge.name }, material, room);
           walls.push(wall);
-          group.add(wall);
+          model.add(wall);
         }
       }
-      furnish(group, room);
+      if (!stairs) {
+        const fit = innerRect(room);
+        const inner = new THREE.Group();
+        inner.position.set(fit.x + fit.w / 2 - room.x - room.w / 2, 0, fit.y + fit.d / 2 - room.y - room.d / 2);
+        furnish(inner, { type: room.type, w: fit.w, d: fit.d });
+        group.add(inner);
+      }
       // Seen only from inside: a ceiling would hide the dollhouse view.
       if (mode === 'walk' && !OUTDOOR.has(room.type)) {
-        const ceiling = surface(room.w, room.d, flat('#f3efe7', { emissive: '#4a4438' }));
+        const white = flat('#f3efe7', { emissive: '#4a4438', side: THREE.DoubleSide });
+        const ceiling = room.points ? new THREE.Mesh(new THREE.ShapeGeometry(shapeOf(points.map(([x, z]) => [x, -z]))), white) : surface(room.w, room.d, white);
         ceiling.rotation.x = Math.PI / 2;
         ceiling.position.y = WALL_HEIGHT;
         ceiling.receiveShadow = false;
@@ -498,6 +626,20 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     const focusRoom = focusId ? rooms().find((r) => r.id === focusId) : null;
     const columns = buildColumns(floor, focusRoom);
     if (columns) model.add(columns);
+    for (const line of (floor.lines || []).filter((l) => l.kind === 'wall')) {
+      const [from, to] = metres(line);
+      const edge = sideBetween(from, to);
+      if (edge.length < 0.05) continue;
+      if (focusRoom) {
+        const near = (p) => inside(outline(focusRoom), (p[0] - focusRoom.x) / focusRoom.w, (p[1] - focusRoom.y) / focusRoom.d);
+        if (!near([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2])) continue;
+      }
+      const wall = buildWall(edge, M.wall, null);
+      walls.push(wall);
+      model.add(wall);
+    }
+    ground.geometry.dispose();
+    ground.geometry = new THREE.ShapeGeometry(shapeOf([[-400, -400], [400, -400], [400, 400], [-400, 400]], pits.map((pit) => pit.points)));
     scene.add(model);
   }
 
@@ -561,7 +703,8 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
 
   /** Stand just inside a space, facing across it. */
   function standIn(room, jump) {
-    const to = new THREE.Vector3(room.x + room.w / 2, EYE, room.y + room.d - Math.min(0.5, room.d * 0.15));
+    const fit = innerRect(room);
+    const to = new THREE.Vector3(fit.x + fit.w / 2, EYE, fit.y + fit.d - Math.min(0.5, fit.d * 0.15));
     look.yaw = 0;
     look.pitch = -0.12;
     if (jump) { camera.position.copy(to); glide = null; } else glideTo(to.x, to.z);

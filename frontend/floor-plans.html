@@ -43,6 +43,7 @@
 <script src="assets/studio-shell.js"></script>
 <script type="module">
   import { createViewer } from './assets/floorplan-3d.js';
+  import { createEditor } from './assets/floorplan-editor.js';
   import * as pdfjs from './assets/vendor/pdfjs/pdf.min.mjs';
   pdfjs.GlobalWorkerOptions.workerSrc = './assets/vendor/pdfjs/pdf.worker.min.mjs';
 
@@ -60,10 +61,14 @@
   let step = 'markup';
   let facets = { brands: [], sizes: [], categories: [] };
   let viewer = null;
+  let editor = null;
   let dirty = false;
-  const ui = { floor: 0, room: null, drawing: false, surface: 'floor', filter: { search: '', brand: '', size: '', category: '' } };
+  const ui = { floor: 0, room: null, surface: 'floor', filter: { search: '', brand: '', size: '', category: '' } };
 
-  const drop = () => { if (viewer) { viewer.dispose(); viewer = null; } };
+  const drop = () => {
+    if (viewer) { viewer.dispose(); viewer = null; }
+    if (editor) { editor.dispose(); editor = null; }
+  };
   const say = (message) => { const el = document.getElementById('note'); if (el) el.textContent = message || ''; };
 
   // ---- list and upload -------------------------------------------------
@@ -77,7 +82,7 @@
       '<form class="panel" id="uploadForm"><label class="field">Project title<input id="title" required maxlength="120"></label>' +
       '<label class="field">Architect or client (optional)<input id="clientName" maxlength="120"></label>' +
       '<label class="field">Floor plan: image or PDF, up to 4 pages<input id="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple required></label>' +
-      '<div class="row-actions"><button class="btn-primary mono" id="go" type="submit">ANALYSE PLAN WITH AI</button></div>' +
+      '<div class="row-actions"><button class="btn-primary mono" id="go" type="submit">ANALYSE PLAN WITH AI</button><button class="btn-secondary mono" id="manual" type="submit">MARK IT MYSELF, WITHOUT AI</button></div>' +
       '<div class="err" id="note">' + esc(message || '') + '</div></form><div class="sessions-list" id="plans">Loading…</div></div>';
     document.getElementById('uploadForm').addEventListener('submit', upload);
     try {
@@ -131,19 +136,23 @@
   async function upload(event) {
     event.preventDefault();
     const go = document.getElementById('go');
+    const byHand = document.getElementById('manual');
+    const manual = event.submitter === byHand;
     say('');
-    go.disabled = true;
-    go.textContent = 'AI IS READING THE PLAN… ABOUT A MINUTE';
+    go.disabled = byHand.disabled = true;
+    if (manual) byHand.textContent = 'OPENING THE EDITOR…';
+    else go.textContent = 'AI IS READING THE PLAN… ABOUT A MINUTE';
     try {
       const files = [];
       for (const file of Array.from(document.getElementById('files').files)) files.push(...await pagesOf(file));
       if (files.length > 4) throw new Error('At most 4 pages or images. Upload the floor plan pages only.');
-      plan = await CasaApi.floorPlans.create({ title: document.getElementById('title').value, clientName: document.getElementById('clientName').value, files });
+      plan = await CasaApi.floorPlans.create({ title: document.getElementById('title').value, clientName: document.getElementById('clientName').value, files, manual });
       start('markup');
     } catch (err) {
-      say(err.message || 'Could not read this plan.');
-      go.disabled = false;
+      say((err.message || 'Could not read this plan.').replace(/[.\s]*$/, '.') + (manual ? '' : ' You can also mark it yourself, without AI.'));
+      go.disabled = byHand.disabled = false;
       go.textContent = 'ANALYSE PLAN WITH AI';
+      byHand.textContent = 'MARK IT MYSELF, WITHOUT AI';
     }
   }
 
@@ -177,18 +186,23 @@
     dirty = false;
   }
 
+  /** Save and open another step; only the mark-up can be open with nothing marked. */
+  async function leave(next) {
+    if (next !== 'markup' && !rooms().length) { say('Draw at least one block on the plan first.'); return; }
+    try { if (dirty) await save(); go(next); } catch (err) { say(err.message); }
+  }
+
   function go(next) {
     drop();
     step = next;
+    if (step !== 'markup' && !plan.layout.floors[ui.floor].rooms.length) ui.floor = plan.layout.floors.findIndex((f) => f.rooms.length);
     const tab = (id, label) => '<button class="chip ' + (step === id ? 'selected' : '') + '" data-step="' + id + '">' + label + '</button>';
     main().innerHTML = '<div class="stage wide"><button class="chip" id="back">← All floor plans</button><h1 class="page-h1 serif">' + esc(plan.title) + '</h1>' +
       '<div class="chip-row">' + tab('markup', '1 · Mark-up') + tab('tiles', '2 · Tiles') + tab('ai', '2 · Let AI decide') + tab('share', '3 · 3D & share') + '</div>' +
-      (plan.layout.floors.length > 1 && step !== 'share' && step !== 'ai' ? '<div class="chip-row">' + plan.layout.floors.map((f, i) => '<button class="chip ' + (i === ui.floor ? 'selected' : '') + '" data-floor="' + i + '">' + esc(f.name) + '</button>').join('') + '</div>' : '') +
+      (plan.layout.floors.length > 1 && step !== 'share' && step !== 'ai' ? '<div class="chip-row">' + plan.layout.floors.map((f, i) => (step === 'markup' || f.rooms.length ? '<button class="chip ' + (i === ui.floor ? 'selected' : '') + '" data-floor="' + i + '">' + esc(f.name) + '</button>' : '')).join('') + '</div>' : '') +
       '<div class="err" id="note"></div><div id="step"></div></div>';
     document.getElementById('back').addEventListener('click', () => { if (!dirty || confirm('Leave without saving your changes?')) showList(); });
-    on('[data-step]', 'click', async (el) => {
-      try { if (dirty) await save(); go(el.dataset.step); } catch (err) { say(err.message); }
-    });
+    on('[data-step]', 'click', (el) => leave(el.dataset.step));
     on('[data-floor]', 'click', (el) => { ui.floor = Number(el.dataset.floor); ui.room = null; go(step); });
     ({ markup, tiles: tilesStep, ai: aiStep, share })[step]();
   }
@@ -196,120 +210,19 @@
   // ---- 1. mark-up --------------------------------------------------------
 
   function markup() {
-    const floor = plan.layout.floors[ui.floor];
-    const file = plan.files[floor.page];
-    const asks = floor.rooms.filter((r) => r.question);
+    const asks = plan.layout.floors[ui.floor].rooms.filter((r) => r.question);
     document.getElementById('step').innerHTML =
-      '<p class="page-sub">The AI has marked each space. Drag a mark to move it, pull its corner to resize, or add your own. ' + (asks.length ? '<b>' + asks.length + ' space(s) need your answer (marked ?).</b>' : '') + '</p>' +
-      '<div class="markup"><div class="sheet-wrap"><div class="sheet" id="sheet"><img alt="Floor plan" draggable="false" src="data:' + esc(file.mimeType) + ';base64,' + file.data + '"></div></div>' +
-      '<div class="side" id="side"></div></div>' +
-      '<div class="row-actions"><button class="btn-secondary mono" id="addMark">+ ADD A MARK</button><button class="btn-primary mono" data-next="tiles">SUBMIT: WE CHOOSE TILES</button><button class="btn-primary mono" data-next="ai">SUBMIT: AI DECIDES</button></div>';
-    drawMarks();
-    drawSide();
-    document.getElementById('addMark').addEventListener('click', (e) => {
-      ui.drawing = !ui.drawing;
-      e.target.textContent = ui.drawing ? 'DRAG ON THE PLAN…' : '+ ADD A MARK';
+      '<p class="page-sub">Check what is marked, correct it, or draw it yourself: blocks, text, walls, doors, stairs and dimensions. What you draw here is what the 3D shows. ' + (asks.length ? '<b>' + asks.length + ' space(s) need your answer (marked ?).</b>' : '') + '</p>' +
+      '<div id="editor"></div>' +
+      '<div class="row-actions"><button class="btn-primary mono" data-next="tiles">SUBMIT: WE CHOOSE TILES</button><button class="btn-primary mono" data-next="ai">SUBMIT: AI DECIDES</button></div>';
+    editor = createEditor(document.getElementById('editor'), {
+      plan, floorIndex: ui.floor, types: TYPES, colours: COLOURS, esc, ui,
+      onChange: () => { dirty = true; say(''); },
+      onSave: async (button) => {
+        try { await save(); say(''); button.textContent = 'Saved'; setTimeout(() => { button.textContent = 'Save'; }, 1500); } catch (err) { say(err.message); }
+      },
     });
-    on('[data-next]', 'click', async (el) => { try { await save(); go(el.dataset.next); } catch (err) { say(err.message); } });
-    document.getElementById('sheet').addEventListener('pointerdown', pointer);
-  }
-
-  function drawMarks() {
-    const sheet = document.getElementById('sheet');
-    sheet.querySelectorAll('.mark').forEach((el) => el.remove());
-    plan.layout.floors[ui.floor].rooms.forEach((room) => {
-      if (!room.box) return;
-      const el = document.createElement('div');
-      el.className = 'mark' + (room.id === ui.room ? ' on' : '');
-      el.dataset.id = room.id;
-      Object.assign(el.style, { left: room.box.x * 100 + '%', top: room.box.y * 100 + '%', width: room.box.w * 100 + '%', height: room.box.h * 100 + '%', background: room.color + '55', borderColor: room.color });
-      el.innerHTML = '<span style="background:' + room.color + '">' + (room.question ? '? ' : '') + esc(room.name) + '</span><i></i>';
-      sheet.appendChild(el);
-    });
-  }
-
-  function pointer(e) {
-    const sheet = document.getElementById('sheet');
-    const rect = sheet.getBoundingClientRect();
-    const point = (ev) => [Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)), Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height))];
-    const floor = plan.layout.floors[ui.floor];
-    const from = point(e);
-    let room;
-    let box;
-    const resize = e.target.tagName === 'I';
-    if (ui.drawing) {
-      room = { id: 'm' + Date.now(), name: 'New mark', type: 'other', color: COLOURS.other, question: '', box: { x: from[0], y: from[1], w: 0.02, h: 0.02 }, x: 0, y: 0, w: 2, d: 2, doors: [], windows: [], floorTileId: null, wallTileId: null, floorOptions: [], wallOptions: [] };
-      floor.rooms.push(room);
-      box = { ...room.box };
-    } else {
-      const mark = e.target.closest('.mark');
-      if (!mark) return;
-      room = floor.rooms.find((r) => r.id === mark.dataset.id);
-      box = { ...room.box };
-    }
-    e.preventDefault();
-    ui.room = room.id;
-    drawMarks();
-    const move = (ev) => {
-      const at = point(ev);
-      if (ui.drawing) room.box = { x: Math.min(from[0], at[0]), y: Math.min(from[1], at[1]), w: Math.max(0.01, Math.abs(at[0] - from[0])), h: Math.max(0.01, Math.abs(at[1] - from[1])) };
-      else if (resize) room.box = { x: box.x, y: box.y, w: Math.max(0.01, Math.min(1 - box.x, box.w + at[0] - from[0])), h: Math.max(0.01, Math.min(1 - box.y, box.h + at[1] - from[1])) };
-      else room.box = { ...box, x: Math.max(0, Math.min(1 - box.w, box.x + at[0] - from[0])), y: Math.max(0, Math.min(1 - box.h, box.y + at[1] - from[1])) };
-      if (ui.drawing || at[0] !== from[0] || at[1] !== from[1]) { dirty = true; measure(floor, room); }
-      drawMarks();
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      if (ui.drawing) { ui.drawing = false; document.getElementById('addMark').textContent = '+ ADD A MARK'; dirty = true; measure(floor, room); }
-      drawSide();
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  }
-
-  const round = (n) => Math.round(n * 100) / 100;
-  function measure(floor, room) {
-    if (!floor.scale || !room.box) return;
-    room.x = round(room.box.x * floor.scale);
-    room.y = round((room.box.y / floor.aspect) * floor.scale);
-    room.w = round(room.box.w * floor.scale);
-    room.d = round((room.box.h / floor.aspect) * floor.scale);
-  }
-
-  function drawSide() {
-    const floor = plan.layout.floors[ui.floor];
-    const room = floor.rooms.find((r) => r.id === ui.room);
-    const side = document.getElementById('side');
-    const list = floor.rooms.slice().sort((a, b) => (b.question ? 1 : 0) - (a.question ? 1 : 0))
-      .map((r) => '<button class="legend ' + (r.id === ui.room ? 'on' : '') + '" data-pick="' + esc(r.id) + '"><i style="background:' + r.color + '"></i>' + (r.question ? '? ' : '') + esc(r.name) + '<small>' + r.w + ' × ' + r.d + ' m</small></button>').join('');
-    side.innerHTML = (room ? '<div class="edit">' +
-      (room.question ? '<p class="ask"><b>AI asks:</b> ' + esc(room.question) + '</p>' : '') +
-      '<label class="field">Name<input data-edit="name" value="' + esc(room.name) + '"></label>' +
-      '<label class="field">What is it<select data-edit="type">' + TYPES.map((t) => '<option' + (t === room.type ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
-      '<label class="field">Colour<input type="color" data-edit="color" value="' + room.color + '"></label>' +
-      '<label class="field">Real width (m): corrects the scale of the whole floor<input type="number" step="0.05" min="0.2" data-edit="w" value="' + room.w + '"></label>' +
-      '<div class="row-actions">' + (room.question ? '<button class="chip" id="resolve">Answered ✓</button>' : '') + '<button class="chip" id="removeMark">Delete mark</button></div></div>' : '') +
-      '<div class="legend-list">' + list + '</div>';
-    side.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => { ui.room = b.dataset.pick; drawMarks(); drawSide(); }));
-    side.querySelectorAll('[data-edit]').forEach((input) => input.addEventListener('change', () => {
-      const key = input.dataset.edit;
-      if (key === 'w') {
-        const value = Number(input.value);
-        if (value > 0 && room.box) { floor.scale = value / room.box.w; floor.rooms.forEach((r) => measure(floor, r)); }
-        else if (value > 0) room.w = value;
-      } else {
-        room[key] = input.value;
-        if (key === 'type') { room.color = COLOURS[input.value]; room.question = ''; }
-      }
-      dirty = true;
-      drawMarks();
-      drawSide();
-    }));
-    const resolve = document.getElementById('resolve');
-    if (resolve) resolve.addEventListener('click', () => { room.question = ''; dirty = true; drawMarks(); drawSide(); });
-    const remove = document.getElementById('removeMark');
-    if (remove) remove.addEventListener('click', () => { floor.rooms.splice(floor.rooms.indexOf(room), 1); ui.room = null; dirty = true; drawMarks(); drawSide(); });
+    on('[data-next]', 'click', (el) => leave(el.dataset.next));
   }
 
   // ---- 2a. we choose the tiles -------------------------------------------

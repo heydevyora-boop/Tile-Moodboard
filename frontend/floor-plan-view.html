@@ -31,8 +31,8 @@
   .swatches button.on { border-color:var(--gold); box-shadow:0 0 0 2px var(--gold); }
   .swatches img { width:100%; height:100%; object-fit:cover; display:block; }
   .tname { font-size:12px; color:var(--muted); margin:6px 0 0; }
-  .tools { position:absolute; right:12px; top:12px; display:flex; gap:8px; }
-  .note { position:absolute; left:12px; bottom:10px; font-size:11px; color:var(--muted); pointer-events:none; }
+  .tools { position:absolute; z-index:1; right:12px; top:12px; display:flex; gap:8px; }
+  .note { position:absolute; z-index:1; left:12px; bottom:10px; font-size:11px; color:var(--muted); pointer-events:none; }
   .photo { display:block; width:100%; border-radius:10px; }
   textarea, input { width:100%; font-family:inherit; font-size:13px; padding:9px; border:1px solid var(--line); border-radius:9px; margin-bottom:8px; }
   .msg { margin:auto; padding:30px; text-align:center; color:var(--muted); }
@@ -51,6 +51,7 @@
 <script src="assets/api-client.js"></script>
 <script type="module">
   import { createViewer } from './assets/floorplan-3d.js';
+  import { areaOf } from './assets/floorplan-geometry.js';
 
   const params = new URLSearchParams(location.search);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -72,7 +73,7 @@
     const room = floor.rooms.find((r) => r.id === state.room);
     let html = '';
     if (layout.floors.length > 1) {
-      html += '<h4>FLOOR</h4><div class="chips">' + layout.floors.map((f, i) => `<button class="chip ${i === state.floor ? 'on' : ''}" data-floor="${i}">${esc(f.name)}</button>`).join('') + '</div>';
+      html += '<h4>FLOOR</h4><div class="chips">' + layout.floors.map((f, i) => (f.rooms.length ? `<button class="chip ${i === state.floor ? 'on' : ''}" data-floor="${i}">${esc(f.name)}</button>` : '')).join('') + '</div>';
     }
     const photo = room && (state.data.renders || []).find((r) => r.roomId === room.id);
     if (photo) {
@@ -80,13 +81,13 @@
       html += `<h4>PHOTO VIEW</h4><a href="${url}" target="_blank" rel="noopener"><img class="photo" alt="Photo view of ${esc(room.name)}" src="${url}"></a>`;
     }
     if (room) {
-      html += `<p class="tname">Floor area ${(room.w * room.d).toFixed(1)} m²</p>`;
+      html += `<p class="tname">Floor area ${areaOf(room).toFixed(1)} m²</p>`;
       html += `<h4>FLOOR TILE</h4>${swatches(room, 'floor')}`;
       if (!['balcony', 'parking'].includes(room.type)) html += `<h4>WALL TILE</h4>${swatches(room, 'wall')}`;
     }
     html += `<h4>SPACES</h4><button class="item ${room ? '' : 'on'}" data-room="">Whole floor</button>` +
       floor.rooms.map((r) => `<button class="item ${r.id === state.room ? 'on' : ''}" data-room="${esc(r.id)}">${esc(r.name)}<small>${r.w} × ${r.d} m</small></button>`).join('');
-    html += `<p class="tname">${floor.rooms.length} spaces · ${floor.rooms.reduce((n, r) => n + r.w * r.d, 0).toFixed(0)} m²</p>`;
+    html += `<p class="tname">${floor.rooms.length} spaces · ${floor.rooms.reduce((n, r) => n + areaOf(r), 0).toFixed(0)} m²</p>`;
     html += `<h4>ASK FOR A CHANGE${room ? ' · ' + esc(room.name.toUpperCase()) : ''}</h4><input id="who" placeholder="Your name" maxlength="80" value="${esc(state.who)}"><textarea id="ask" rows="3" maxlength="1000" placeholder="What should change?">${esc(state.draft)}</textarea><button class="chip" id="send">Send to the studio</button><p class="tname" id="sent"></p>`;
     const panel = document.getElementById('panel');
     panel.innerHTML = html;
@@ -133,6 +134,9 @@
       } else {
         state.data = await CasaApi.floorPlans.getPublic(state.token || '');
       }
+      // A page with nothing marked on it has no model to show.
+      state.floor = state.data.layout.floors.findIndex((f) => f.rooms.length);
+      if (state.floor < 0) throw new Error('Nothing is marked on this plan yet.');
       document.getElementById('title').textContent = [state.data.title, state.data.clientName].filter(Boolean).join(' · ');
       viewer = createViewer(document.getElementById('stage'), {
         layout: state.data.layout,

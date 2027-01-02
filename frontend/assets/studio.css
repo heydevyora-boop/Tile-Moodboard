@@ -164,10 +164,18 @@
   .sheet-wrap { overflow:auto; border:1px solid var(--line); border-radius:14px; background:#fff; padding:8px; }
   .sheet { position:relative; touch-action:none; user-select:none; }
   .sheet > img { display:block; width:100%; pointer-events:none; }
-  .mark { position:absolute; border:2px solid; cursor:move; }
-  .mark.on { box-shadow:0 0 0 3px var(--ink); z-index:2; }
-  .mark span { position:absolute; left:0; top:0; max-width:100%; overflow:hidden; white-space:nowrap; font-size:10px; color:#fff; padding:1px 5px; }
-  .mark i { position:absolute; right:-7px; bottom:-7px; width:16px; height:16px; border-radius:50%; background:var(--ink); cursor:nwse-resize; }
+  .ed-bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .ed-bar .chip:disabled { opacity:.4; cursor:default; }
+  .ed-colour { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text2); }
+  .ed-colour input { width:44px; height:32px; padding:2px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .ed-hint { font-size:13px; color:var(--text2); margin:10px 0 0; min-height:20px; }
+  .ed-svg { position:absolute; inset:0; width:100%; height:100%; font-family:'DM Sans',sans-serif; }
+  .ed-svg.drawing, .ed-svg.drawing * { cursor:crosshair; }
+  .ed-item { cursor:move; }
+  .ed-label { fill:#1a1512; stroke:#fff; paint-order:stroke; pointer-events:none; }
+  .ed-handle { fill:#fff; stroke:#1a1512; cursor:pointer; }
+  .ed-vertex { fill:#E3C58E; }
+  .ed-path { fill:#d9730d; }
   .side { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px; max-height:640px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
   .side .field { margin:0; }
   .side .row-actions { margin-top:4px; }
@@ -178,7 +186,7 @@
   .ask { background:#FCEFD8; border-radius:9px; padding:10px; font-size:13px; }
   .stage3d { position:relative; height:640px; border:1px solid var(--line); border-radius:14px; overflow:hidden; }
   .stage3d canvas { display:block; touch-action:none; }
-  .spin { position:absolute; right:10px; top:10px; }
+  .spin { position:absolute; z-index:1; right:10px; top:10px; }
   .picked, .q { font-size:11px; color:var(--muted); margin:4px 0 0; }
   .lay { display:flex; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--muted); margin-top:8px; }
   .lay label { display:flex; flex-direction:column; gap:4px; }

@@ -38,6 +38,8 @@ const createSchema = z.object({
     width: z.number().positive().optional(),
     height: z.number().positive().optional(),
   })).min(1).max(4),
+  /** The studio marks the spaces itself: no AI call. */
+  manual: z.boolean().optional(),
 });
 
 const updateSchema = z.object({
@@ -166,7 +168,7 @@ router.post('/', catchAsync(async (req: Request, res: Response) => {
     throw AppError.badRequest('These files are too large together. Keep them under about 3 MB.');
   }
   // Tiles are chosen later, after the studio has checked the markup.
-  const layout = await floorPlan.analysePlan(files, req.user!.id, body.title);
+  const layout = body.manual ? floorPlan.blankLayout(files) : await floorPlan.analysePlan(files, req.user!.id, body.title);
   const row = await prisma.floorPlan.create({
     data: {
       token: floorPlan.newToken(),
@@ -250,7 +252,7 @@ router.patch('/:id', catchAsync(async (req: Request, res: Response) => {
   let layout: floorPlan.Layout | undefined;
   if (body.layout !== undefined) {
     layout = floorPlan.normaliseLayout(body.layout, 'user');
-    if (layout.floors.length === 0) throw AppError.badRequest('A plan needs at least one space.');
+    if (layout.floors.length === 0) throw AppError.badRequest('A plan needs at least one floor.');
   }
   const row = await prisma.floorPlan.update({
     where: { id: existing.id },

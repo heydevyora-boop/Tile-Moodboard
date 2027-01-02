@@ -1,0 +1,846 @@
+/**
+ * The drawing editor of Floor Plan 3D's mark-up step.
+ *
+ * Everything is drawn over the uploaded plan and kept on the floor itself,
+ * so what is marked here is what the 3D view builds: blocks of any shape,
+ * walls and where there is none, doors, windows, columns, the way stairs
+ * run, text with arrows, and dimensions.
+ */
+import { outline, sidesOf, side, along, straightPath, SIDES } from './floorplan-geometry.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const W = 1000;
+const TOOLS = [
+  ['select', 'Select', 'Click anything to select it. Drag to move, pull a round handle to resize.'],
+  ['rect', 'Rectangle', 'Drag on the plan to draw a block.'],
+  ['square', 'Square', 'Drag on the plan to draw a square block.'],
+  ['circle', 'Circle', 'Drag on the plan to draw a round block.'],
+  ['shape', 'Free shape', 'Click each corner of the space. Click the first corner again to finish.'],
+  ['text', 'Text', 'Click to write text, or drag from the text to what it points at for an arrow.'],
+  ['wall', 'Wall', 'Drag to draw a wall.'],
+  ['gap', 'No wall', 'Drag along a wall, or click one side of a block, where there is no wall.'],
+  ['door', 'Door', 'Click a wall to put a door there, or drag its exact width.'],
+  ['entrance', 'Entrance', 'Click the wall where the main entrance is, or drag its exact width.'],
+  ['window', 'Window', 'Click a wall to put a window there, or drag its exact width.'],
+  ['stairs', 'Stairs', 'Drag a block over the stairs, then choose up or down on the right.'],
+  ['column', 'Column', 'Drag over a column.'],
+  ['dim', 'Dimension', 'Drag from end to end to measure. Type the length written on the plan to set the scale.'],
+];
+const BLOCKS = ['rect', 'square', 'circle', 'stairs', 'column'];
+const LINE_TOOLS = ['wall', 'gap', 'door', 'entrance', 'window', 'dim'];
+const INK = { wall: '#2b2622', gap: '#ffffff', door: '#a8552a', entrance: '#8e2fc4', window: '#1f86c9', dim: '#1d4fd7' };
+const NAMES = { wall: 'Wall', gap: 'No wall here', door: 'Door', window: 'Window', dim: 'Dimension' };
+const USUAL = { door: 0.9, entrance: 1.2, window: 1.5 };
+/** What a name says the space is, when the studio has not chosen a kind. */
+const WORDS = [
+  [/wash ?room|toilet|bath|\bwc\b/i, 'bathroom'], [/stair/i, 'staircase'], [/\blift|elevator/i, 'lift'], [/bed ?room/i, 'bedroom'],
+  [/kitchen/i, 'kitchen'], [/pantry/i, 'pantry'], [/dining/i, 'dining'], [/drawing|living/i, 'living'], [/utility/i, 'utility'],
+  [/balcony|terrace|veranda/i, 'balcony'], [/parking|garage/i, 'parking'], [/garden|landscape/i, 'garden'], [/mandir|pooja|temple/i, 'pooja'],
+  [/office|cabin\b/i, 'office'], [/study/i, 'study'], [/passage|corridor/i, 'passage'], [/reception|lobby/i, 'lobby'], [/sitting/i, 'sitting'],
+  [/cabinet|cassett?e|counter|display|table|sofa|wardrobe/i, 'furniture'],
+];
+
+const clamp = (n, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, n));
+const round = (n) => Math.round(n * 100) / 100;
+const fine = (n) => Math.round(n * 10000) / 10000;
+const newId = (letter) => letter + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+
+/** 4.34 m, or 14'3" */
+export function showLength(m, unit) {
+  if (unit === 'm') return m.toFixed(2) + ' m';
+  const inches = Math.round(m / 0.0254);
+  return Math.floor(inches / 12) + "'" + (inches % 12) + '"';
+}
+
+/** Metres from "14'3\"", "14 ft 3 in", "4250 mm", "4.25 m", or a bare number in the unit shown. */
+export function readLength(text, unit) {
+  const s = String(text).trim().toLowerCase().replace(/[’′]/g, "'").replace(/[”″]|''/g, '"');
+  const feet = s.match(/^(\d+(?:\.\d+)?)\s*(?:'|ft|feet)\s*-?\s*(?:(\d+(?:\.\d+)?)\s*(?:"|in|inch|inches)?)?$/);
+  if (feet) return Number(feet[1]) * 0.3048 + Number(feet[2] || 0) * 0.0254;
+  const plain = s.match(/^(\d+(?:\.\d+)?)\s*(mm|cm|m|"|in)?$/);
+  if (!plain) return null;
+  const size = { mm: 0.001, cm: 0.01, m: 1, '"': 0.0254, in: 0.0254 }[plain[2]] || (unit === 'm' ? 1 : 0.3048);
+  return Number(plain[1]) * size || null;
+}
+
+export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, onChange, onSave }) {
+  const floor = () => plan.layout.floors[floorIndex];
+  const file = plan.files[floor().page];
+  const H = W / floor().aspect;
+  const off = new AbortController();
+  const undo = [];
+  const redo = [];
+  let tool = 'select';
+  let colour = null;
+  let sel = ui.room ? { kind: 'room', id: ui.room } : null;
+  let pen = null;
+  let ghost = null;
+  let zoom = 1;
+  let k = 1;
+  let typing = null;
+
+  for (const list of ['lines', 'notes', 'columns']) floor()[list] = floor()[list] || [];
+  if (!floor().scale) {
+    floor().scale = 15;
+    floor().scaleSet = false;
+    floor().rooms.forEach(measure);
+  }
+
+  host.innerHTML = '<div class="ed-bar" id="edTools">' + TOOLS.map(([id, label]) => '<button type="button" class="chip" data-tool="' + id + '">' + label + '</button>').join('') + '</div>' +
+    '<div class="ed-bar"><label class="ed-colour">Colour<input type="color" id="edColour" value="#8e2fc4"></label>' +
+    '<button type="button" class="chip" id="edUndo">Undo</button><button type="button" class="chip" id="edRedo">Redo</button>' +
+    '<button type="button" class="chip" id="edOut" aria-label="Zoom out">−</button><button type="button" class="chip" id="edIn" aria-label="Zoom in">+</button>' +
+    '<button type="button" class="chip" id="edUnit"></button><button type="button" class="chip" id="edClear">Clear all</button><button type="button" class="chip" id="edSave">Save</button></div>' +
+    '<p class="ed-hint" id="edHint"></p>' +
+    '<div class="markup"><div class="sheet-wrap"><div class="sheet" id="sheet"><img alt="Floor plan" draggable="false" src="data:' + esc(file.mimeType) + ';base64,' + file.data + '"></div></div><div class="side" id="side"></div></div>';
+  const $ = (id) => host.querySelector('#' + id);
+  const sheet = $('sheet');
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'ed-svg');
+  sheet.appendChild(svg);
+
+  // ---- positions: 0..1 on the drawing is what is stored, units are what is drawn ----
+
+  const X = (x) => x * W;
+  const Y = (y) => y * H;
+  const unit = (p) => [X(p[0]), Y(p[1])];
+  const share = (p) => [fine(clamp(p[0] / W)), fine(clamp(p[1] / H))];
+  const perMetre = () => W / floor().scale;
+  const length = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]) / perMetre();
+
+  function measure(room) {
+    const f = floor();
+    if (!f.scale || !room.box) return;
+    room.x = round(room.box.x * f.scale);
+    room.y = round((room.box.y / f.aspect) * f.scale);
+    room.w = round(room.box.w * f.scale);
+    room.d = round((room.box.h / f.aspect) * f.scale);
+  }
+  const pointsOf = (room) => outline(room).map(([u, v]) => [X(room.box.x + u * room.box.w), Y(room.box.y + v * room.box.h)]);
+  const within = (box, p) => [fine((p[0] / W - box.x) / box.w), fine((p[1] / H - box.y) / box.h)];
+
+  /** Give a space the outline through these points; its box is what they span. */
+  function setOutline(room, points) {
+    const xs = points.map((p) => p[0]);
+    const ys = points.map((p) => p[1]);
+    const box = { x: Math.min(...xs) / W, y: Math.min(...ys) / H };
+    box.w = Math.max(0.005, Math.max(...xs) / W - box.x);
+    box.h = Math.max(0.005, Math.max(...ys) / H - box.y);
+    const path = room.stairs && room.box ? room.stairs.path.map(([u, v]) => [X(room.box.x + u * room.box.w), Y(room.box.y + v * room.box.h)]) : null;
+    room.box = box;
+    room.points = points.map((p) => within(box, p));
+    if (path) room.stairs.path = path.map((p) => within(box, p).map((n) => clamp(n)));
+    measure(room);
+  }
+
+  // ---- walls that a door, window or gap can sit on ----
+
+  const walls = () => [
+    ...floor().rooms.filter((r) => r.box).flatMap((r) => sidesOf(pointsOf(r))),
+    ...floor().lines.filter((l) => l.kind === 'wall').map((l) => side(unit([l.x1, l.y1]), unit([l.x2, l.y2]))),
+  ];
+
+  /** The wall nearest to a point, within reach of it. */
+  function wallAt(p, reach, direction) {
+    let best = null;
+    for (const s of walls()) {
+      if (direction && Math.abs(direction[0] * s.dir[0] + direction[1] * s.dir[1]) < 0.94) continue;
+      const at = along(s, p);
+      if (at.t < -reach / 2 || at.t > s.length + reach / 2 || Math.abs(at.off) > reach) continue;
+      if (!best || Math.abs(at.off) < best.off) best = { s, off: Math.abs(at.off), t: at.t };
+    }
+    return best;
+  }
+  const onWall = (s, t) => [s.a[0] + s.dir[0] * t, s.a[1] + s.dir[1] * t];
+  /** Same distance the 3D allows, or a comfortable click, whichever is less strict. */
+  const reach = () => Math.max(0.4 * perMetre(), 12 * k);
+  const isSeated = (l) => {
+    const [a, b] = [unit([l.x1, l.y1]), unit([l.x2, l.y2])];
+    return !!wallAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], 0.4 * perMetre(), side(a, b).dir);
+  };
+
+  const straighten = (from, to) => {
+    const dx = Math.abs(to[0] - from[0]);
+    const dy = Math.abs(to[1] - from[1]);
+    // Only a hand's wobble is straightened; a wall drawn at a slight slant stays so.
+    if (dy < Math.min(dx * 0.08, 5 * k)) return [to[0], from[1]];
+    if (dx < Math.min(dy * 0.08, 5 * k)) return [from[0], to[1]];
+    return to;
+  };
+
+  /** Doors and windows the AI read belong to a room; here they look like the drawn ones. */
+  function readOpenings() {
+    const out = [];
+    for (const room of floor().rooms) {
+      if (!room.box || room.points) continue;
+      const sides = sidesOf(pointsOf(room));
+      for (const kind of ['door', 'window']) {
+        room[kind + 's'].forEach((o, index) => {
+          const s = sides.find((item) => item.name === o.wall);
+          if (!s) return;
+          const wide = Math.min(o.width * perMetre(), s.length * 0.9);
+          const middle = (o.wall === 'south' || o.wall === 'west' ? 1 - o.at : o.at) * s.length;
+          const from = clamp(middle - wide / 2, 0, s.length - wide);
+          // Seen from outside, a left hinge is at the far end of the side.
+          const [a, b] = o.hand === 'left' ? [from + wide, from] : [from, from + wide];
+          const [p, q] = [share(onWall(s, a)), share(onWall(s, b))];
+          out.push({ id: room.id + '_' + kind + index, kind, x1: p[0], y1: p[1], x2: q[0], y2: q[1], entrance: o.entrance, flip: (o.hand === 'left') !== (o.swing === 'out'), read: { room, list: kind + 's', item: o } });
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Once it is touched, an opening read by the AI becomes one of the studio's own. */
+  function adopt(line) {
+    if (!line.read) return line;
+    const { room, list, item } = line.read;
+    const mine = { id: newId('l'), kind: line.kind, x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 };
+    if (line.entrance) mine.entrance = true;
+    if (line.flip) mine.flip = true;
+    room[list] = room[list].filter((o) => o !== item);
+    floor().lines.push(mine);
+    return mine;
+  }
+
+  function onlyEntrance(line) {
+    floor().lines.forEach((l) => { delete l.entrance; });
+    floor().rooms.forEach((r) => r.doors.forEach((d) => { delete d.entrance; }));
+    line.entrance = true;
+    floor().entranceQuestion = '';
+  }
+
+  // ---- history ----
+
+  const snapshot = () => JSON.stringify(floor());
+  /** Call before changing anything. */
+  function remember(before = snapshot()) {
+    undo.push(before);
+    if (undo.length > 60) undo.shift();
+    redo.length = 0;
+    onChange();
+  }
+  function travel(from, to) {
+    if (!from.length) return;
+    to.push(snapshot());
+    plan.layout.floors[floorIndex] = JSON.parse(from.pop());
+    if (sel && !selected()) select(null);
+    onChange();
+    draw();
+    panel();
+  }
+
+  // ---- selection ----
+
+  const LISTS = { room: 'rooms', line: 'lines', note: 'notes', column: 'columns' };
+  const selected = () => sel && floor()[LISTS[sel.kind]].find((item) => item.id === sel.id);
+  function select(next) {
+    sel = next;
+    ui.room = next && next.kind === 'room' ? next.id : null;
+  }
+
+  function removeSelected() {
+    const item = selected();
+    if (!item) return;
+    remember();
+    const list = floor()[LISTS[sel.kind]];
+    list.splice(list.indexOf(item), 1);
+    select(null);
+    draw();
+    panel();
+  }
+
+  // ---- drawing on screen ----
+
+  function add(name, attrs, parent = svg, text) {
+    const el = document.createElementNS(NS, name);
+    for (const [key, value] of Object.entries(attrs)) if (value !== undefined && value !== null) el.setAttribute(key, value);
+    if (text !== undefined) el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+  const poly = (points) => points.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ');
+  const arrowHead = (from, to, size) => {
+    const a = Math.atan2(to[1] - from[1], to[0] - from[0]);
+    return [to, [to[0] - size * Math.cos(a - 0.45), to[1] - size * Math.sin(a - 0.45)], [to[0] - size * Math.cos(a + 0.45), to[1] - size * Math.sin(a + 0.45)]];
+  };
+
+  /** Text on a white rounded plate. */
+  function plate(parent, lines, x, y, size, colourOf, attrs = {}) {
+    const g = add('g', attrs, parent);
+    const rect = add('rect', { fill: '#fff', stroke: colourOf, 'stroke-width': size * 0.14, rx: size * 0.5 }, g);
+    const text = add('text', { 'font-size': size, 'text-anchor': 'middle', fill: '#1a1512', 'font-weight': 600 }, g);
+    lines.forEach((line, i) => add('tspan', { x, y: y + (i - (lines.length - 1) / 2) * size * 1.2 + size * 0.35 }, text, line || ' '));
+    const box = text.getBBox();
+    for (const [key, value] of Object.entries({ x: box.x - size * 0.5, y: box.y - size * 0.25, width: box.width + size, height: box.height + size * 0.5 })) rect.setAttribute(key, value);
+    return g;
+  }
+
+  function drawStairs(g, room) {
+    const path = room.stairs.path.map(([u, v]) => [X(room.box.x + u * room.box.w), Y(room.box.y + v * room.box.h)]);
+    const tone = '#d9730d';
+    add('polyline', { points: poly(path), fill: 'none', stroke: tone, 'stroke-width': 3 * k, 'stroke-linejoin': 'round' }, g);
+    add('circle', { cx: path[0][0], cy: path[0][1], r: 4 * k, fill: tone }, g);
+    add('polygon', { points: poly(arrowHead(path[path.length - 2], path[path.length - 1], 13 * k)), fill: tone }, g);
+    const middle = path[Math.floor((path.length - 1) / 2)];
+    const next = path[Math.floor((path.length - 1) / 2) + 1];
+    plate(g, [room.stairs.flow === 'down' ? 'DOWN' : 'UP'], (middle[0] + next[0]) / 2, (middle[1] + next[1]) / 2, 10 * k, tone);
+  }
+
+  function drawLine(line) {
+    const [a, b] = [unit([line.x1, line.y1]), unit([line.x2, line.y2])];
+    const on = sel && sel.kind === 'line' && sel.id === line.id;
+    const g = add('g', { 'data-line': line.id, class: 'ed-item' + (on ? ' on' : '') });
+    const ink = line.entrance ? INK.entrance : INK[line.kind];
+    const s = side(a, b);
+    const normal = [-s.dir[1], s.dir[0]];
+    if (line.kind === 'wall') add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: ink, 'stroke-width': Math.max(4 * k, floor().wallThickness * perMetre() || 0) }, g);
+    if (line.kind === 'gap') {
+      add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: ink, 'stroke-width': 9 * k }, g);
+      add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#d23c3c', 'stroke-width': 2 * k, 'stroke-dasharray': `${6 * k} ${5 * k}` }, g);
+    }
+    if (line.kind === 'window') {
+      add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: ink, 'stroke-width': 8 * k }, g);
+      add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#fff', 'stroke-width': 3 * k }, g);
+    }
+    if (line.kind === 'door') {
+      const turn = line.flip ? -1 : 1;
+      const open = [a[0] + normal[0] * s.length * turn, a[1] + normal[1] * s.length * turn];
+      add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#fff', 'stroke-width': 7 * k }, g);
+      add('path', { d: `M${b[0]} ${b[1]} A${s.length} ${s.length} 0 0 ${turn > 0 ? 1 : 0} ${open[0]} ${open[1]} L${a[0]} ${a[1]} Z`, fill: ink + '22', stroke: ink, 'stroke-width': (line.entrance ? 3 : 2) * k }, g);
+      if (line.entrance) plate(g, ['ENTRANCE'], (a[0] + b[0]) / 2 - normal[0] * 16 * k * turn, (a[1] + b[1]) / 2 - normal[1] * 16 * k * turn, 10 * k, ink);
+    }
+    if (line.kind === 'dim') {
+      add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: ink, 'stroke-width': 1.5 * k }, g);
+      add('polygon', { points: poly(arrowHead(a, b, 9 * k)), fill: ink }, g);
+      add('polygon', { points: poly(arrowHead(b, a, 9 * k)), fill: ink }, g);
+      plate(g, [showLength(length(a, b), ui.unit)], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 11 * k, ink);
+    }
+    add('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 16 * k }, g);
+    if (on) for (const [end, p] of [[1, a], [2, b]]) handle(p, { 'data-end': end });
+  }
+
+  const handle = (p, attrs) => add('circle', { cx: p[0], cy: p[1], r: 7 * k, class: 'ed-handle', 'stroke-width': 2 * k, ...attrs });
+
+  function draw() {
+    k = W / (sheet.clientWidth || W);
+    svg.textContent = '';
+    const f = floor();
+    // Small blocks lie over big ones, so each can be reached.
+    for (const room of f.rooms.filter((r) => r.box).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)) {
+      const on = sel && sel.kind === 'room' && sel.id === room.id;
+      const g = add('g', { 'data-room': room.id, class: 'ed-item mark' + (on ? ' on' : '') });
+      const points = pointsOf(room);
+      add('polygon', { points: poly(points), fill: room.color, 'fill-opacity': 0.28, stroke: room.color, 'stroke-width': (on ? 4 : 2.5) * k, 'stroke-linejoin': 'round' }, g);
+      if (room.stairs && room.type === 'staircase') drawStairs(g, room);
+      const size = 11 * k;
+      const [bx, by] = [X(room.box.x), Y(room.box.y)];
+      const label = add('text', { x: bx + 5 * k, y: by + 14 * k, 'font-size': size, 'font-weight': 700, class: 'ed-label', 'stroke-width': 3 * k }, g, (room.question ? '? ' : '') + room.name);
+      if (Y(room.box.h) > 34 * k) add('text', { x: bx + 5 * k, y: by + 27 * k, 'font-size': size * 0.9, class: 'ed-label', 'stroke-width': 3 * k }, g, showLength(room.w, ui.unit) + ' × ' + showLength(room.d, ui.unit));
+      // A name wider than its block is squeezed into it rather than spilling over the next one.
+      const space = X(room.box.w) - 10 * k;
+      if (label.getComputedTextLength() > space && space > 0) { label.setAttribute('textLength', space); label.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
+    }
+    for (const c of f.columns.filter((item) => item.box)) {
+      const on = sel && sel.kind === 'column' && sel.id === c.id;
+      const g = add('g', { 'data-column': c.id, class: 'ed-item' + (on ? ' on' : '') });
+      const box = [X(c.box.x), Y(c.box.y), X(c.box.w), Y(c.box.h)];
+      const look = { fill: '#e01b1b', stroke: on ? '#1a1512' : '#8f0f0f', 'stroke-width': (on ? 3 : 1) * k };
+      if (c.shape === 'circular') add('ellipse', { cx: box[0] + box[2] / 2, cy: box[1] + box[3] / 2, rx: box[2] / 2, ry: box[3] / 2, ...look }, g);
+      else add('rect', { x: box[0], y: box[1], width: box[2], height: box[3], ...look }, g);
+    }
+    const order = { wall: 0, gap: 1, window: 2, door: 3, dim: 4 };
+    [...f.lines, ...readOpenings()].sort((a, b) => order[a.kind] - order[b.kind]).forEach(drawLine);
+    for (const note of f.notes) {
+      const on = sel && sel.kind === 'note' && sel.id === note.id;
+      const g = add('g', { 'data-note': note.id, class: 'ed-item' + (on ? ' on' : '') });
+      const at = unit([note.x, note.y]);
+      const size = note.size * Math.max(1, k);
+      if (note.to) {
+        const to = unit(note.to);
+        add('line', { x1: at[0], y1: at[1], x2: to[0], y2: to[1], stroke: note.color, 'stroke-width': size * 0.2 }, g);
+        add('polygon', { points: poly(arrowHead(at, to, size * 0.9)), fill: note.color }, g);
+      }
+      plate(g, note.text.split('\n'), at[0], at[1], size, note.color);
+      if (on && note.to) handle(unit(note.to), { 'data-tip': 1 });
+    }
+    const item = selected();
+    if (item && item.box) {
+      const { x, y, w, h } = item.box;
+      for (const [cx, cy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) handle([X(x + cx * w), Y(y + cy * h)], { 'data-corner': `${cx}${cy}` });
+      if (item.points && item.points.length <= 12) pointsOf(item).forEach((p, i) => handle(p, { 'data-vertex': i, class: 'ed-handle ed-vertex' }));
+      if (item.stairs && item.type === 'staircase') item.stairs.path.forEach(([u, v], i) => handle([X(x + u * w), Y(y + v * h)], { 'data-step-point': i, class: 'ed-handle ed-path' }));
+    }
+    if (pen) {
+      const points = pen.at ? [...pen.points, pen.at] : pen.points;
+      add('polyline', { points: poly(points), fill: 'none', stroke: '#1a1512', 'stroke-width': 2.5 * k, 'stroke-dasharray': `${6 * k} ${4 * k}` });
+      pen.points.forEach((p, i) => add('circle', { cx: p[0], cy: p[1], r: (i ? 4 : 8) * k, fill: i ? '#1a1512' : '#fff', stroke: '#1a1512', 'stroke-width': 2 * k }));
+    }
+    if (ghost) {
+      add('line', { x1: ghost[0][0], y1: ghost[0][1], x2: ghost[1][0], y2: ghost[1][1], stroke: '#1a1512', 'stroke-width': 3 * k, 'stroke-dasharray': `${6 * k} ${4 * k}` });
+      plate(svg, [showLength(length(ghost[0], ghost[1]), ui.unit)], ghost[1][0], ghost[1][1] - 18 * k, 11 * k, '#1a1512');
+    }
+  }
+
+  // ---- making things ----
+
+  function newRoom(type, name) {
+    const room = { id: newId('m'), name, type, color: colour || colours[type], question: '', box: null, x: 0, y: 0, w: 2, d: 2, doors: [], windows: [], floorTileId: null, wallTileId: null, floorOptions: [], wallOptions: [] };
+    floor().rooms.push(room);
+    return room;
+  }
+
+  function startStairs(room) {
+    room.stairs = { flow: 'up', path: straightPath(room.w, room.d) };
+  }
+
+  function finishBlock(from, to) {
+    remember();
+    let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+    if (tool === 'square' || tool === 'circle') {
+      const size = Math.max(Math.abs(dx), Math.abs(dy));
+      dx = size * (dx < 0 ? -1 : 1);
+      dy = size * (dy < 0 ? -1 : 1);
+    }
+    const a = [clamp(Math.min(from[0], from[0] + dx), 0, W), clamp(Math.min(from[1], from[1] + dy), 0, H)];
+    const b = [clamp(Math.max(from[0], from[0] + dx), 0, W), clamp(Math.max(from[1], from[1] + dy), 0, H)];
+    const box = { x: a[0] / W, y: a[1] / H, w: (b[0] - a[0]) / W, h: (b[1] - a[1]) / H };
+    if (tool === 'column') {
+      const column = { id: newId('c'), shape: Math.abs(dx) / Math.abs(dy || 1) > 1.25 || Math.abs(dy) / Math.abs(dx || 1) > 1.25 ? 'rect' : 'square', box };
+      measure(column);
+      floor().columns.push(column);
+      return { kind: 'column', id: column.id };
+    }
+    const room = tool === 'stairs' ? newRoom('staircase', 'Stairs') : newRoom('other', 'New block');
+    room.box = box;
+    if (tool === 'circle') room.points = Array.from({ length: 28 }, (_, i) => [fine(0.5 + 0.5 * Math.cos((i / 28) * 2 * Math.PI)), fine(0.5 + 0.5 * Math.sin((i / 28) * 2 * Math.PI))]);
+    measure(room);
+    if (tool === 'stairs') startStairs(room);
+    return { kind: 'room', id: room.id };
+  }
+
+  function finishLine(from, to, clicked) {
+    const kind = tool === 'entrance' ? 'door' : tool;
+    let [a, b] = [from, to];
+    if (kind !== 'wall' && kind !== 'dim') {
+      const near = clicked ? wallAt(from, reach()) : wallAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], reach(), side(a, b).dir);
+      if (!near && clicked) { hint('Click closer to a wall, or drag along it.'); return null; }
+      if (near && clicked) {
+        const wide = kind === 'gap' ? near.s.length : Math.min(USUAL[tool] * perMetre(), near.s.length * 0.9);
+        const start = clamp(near.t - wide / 2, 0, near.s.length - wide);
+        [a, b] = [onWall(near.s, start), onWall(near.s, start + wide)];
+      } else if (near) [a, b] = [a, b].map((p) => onWall(near.s, clamp(along(near.s, p).t, 0, near.s.length)));
+    } else if (clicked) { hint(TOOLS.find(([id]) => id === tool)[2]); return null; }
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 2) return null;
+    remember();
+    const [p, q] = [share(a), share(b)];
+    const line = { id: newId('l'), kind, x1: p[0], y1: p[1], x2: q[0], y2: q[1] };
+    floor().lines.push(line);
+    if (tool === 'entrance') onlyEntrance(line);
+    return { kind: 'line', id: line.id };
+  }
+
+  function finishNote(from, to, clicked) {
+    remember();
+    const at = share(from);
+    const note = { id: newId('n'), text: 'TEXT', color: colour || '#8e2fc4', size: 16, x: at[0], y: at[1], to: clicked ? null : share(to) };
+    floor().notes.push(note);
+    return { kind: 'note', id: note.id };
+  }
+
+  function finishPen() {
+    if (!pen) return;
+    const { kind, points, room } = pen;
+    pen = null;
+    if (kind === 'shape' && points.length > 2) {
+      remember();
+      const made = newRoom('other', 'New block');
+      setOutline(made, points);
+      select({ kind: 'room', id: made.id });
+    }
+    if (kind === 'path' && points.length > 1) {
+      const target = floor().rooms.find((r) => r.id === room);
+      if (target) {
+        remember();
+        target.stairs = { flow: (target.stairs && target.stairs.flow) || 'up', path: points.map((p) => within(target.box, p).map((n) => clamp(n))) };
+      }
+    }
+    setTool('select');
+    panel(kind === 'shape');
+  }
+
+  // ---- pointer ----
+
+  const at = (e) => {
+    const rect = svg.getBoundingClientRect();
+    return [clamp((e.clientX - rect.left) / rect.width) * W, clamp((e.clientY - rect.top) / rect.height) * H];
+  };
+
+  function press(e) {
+    if (e.button) return;
+    const from = at(e);
+    e.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (pen) {
+      const first = pen.points[0];
+      if (pen.points.length > (pen.kind === 'shape' ? 2 : 99) && Math.hypot(from[0] - first[0], from[1] - first[1]) < 14 * k) { finishPen(); return; }
+      const last = pen.points[pen.points.length - 1];
+      const next = last ? straighten(last, from) : from;
+      if (!last || Math.hypot(next[0] - last[0], next[1] - last[1]) > 3 * k) pen.points.push(next);
+      pen.at = null;
+      draw();
+      hint();
+      return;
+    }
+    if (tool === 'select') return grab(e, from);
+    const making = tool;
+    follow(e, (to) => {
+      ghost = LINE_TOOLS.includes(making) || making === 'text' ? [from, making === 'wall' || making === 'gap' ? straighten(from, to) : to] : null;
+      draw();
+      if (BLOCKS.includes(making)) {
+        const size = Math.max(Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1]));
+        const even = making === 'square' || making === 'circle';
+        const end = even ? [from[0] + size * Math.sign(to[0] - from[0] || 1), from[1] + size * Math.sign(to[1] - from[1] || 1)] : to;
+        const shape = { stroke: '#1a1512', 'stroke-width': 2 * k, fill: '#1a151222', 'stroke-dasharray': `${6 * k} ${4 * k}` };
+        if (making === 'circle') add('ellipse', { cx: (from[0] + end[0]) / 2, cy: (from[1] + end[1]) / 2, rx: size / 2, ry: size / 2, ...shape });
+        else add('rect', { x: Math.min(from[0], end[0]), y: Math.min(from[1], end[1]), width: Math.abs(end[0] - from[0]), height: Math.abs(end[1] - from[1]), ...shape });
+        plate(svg, [showLength(Math.abs(end[0] - from[0]) / perMetre(), ui.unit) + ' × ' + showLength(Math.abs(end[1] - from[1]) / perMetre(), ui.unit)], end[0], end[1] - 18 * k, 11 * k, '#1a1512');
+      }
+    }, (to, moved) => {
+      ghost = null;
+      let made = null;
+      if (BLOCKS.includes(making)) {
+        if (Math.abs(to[0] - from[0]) > 2 * k && Math.abs(to[1] - from[1]) > 2 * k) made = finishBlock(from, to);
+        else hint(TOOLS.find(([id]) => id === making)[2]);
+      } else if (making === 'text') made = finishNote(from, to, !moved);
+      else made = finishLine(from, making === 'wall' || making === 'gap' ? straighten(from, to) : to, !moved);
+      if (!made) { draw(); return; }
+      select(made);
+      // Walls, doors and columns usually come several at a time; the rest need their details next.
+      if (['wall', 'gap', 'door', 'window', 'column'].includes(making)) { draw(); panel(); } else { setTool('select'); panel(true); }
+    });
+  }
+
+  /** Run `move` while the pointer is down, then `done`; a shaky click is not a drag. */
+  function follow(pressed, move, done) {
+    const gesture = new AbortController();
+    let moved = false;
+    const listen = { signal: AbortSignal.any([gesture.signal, off.signal]) };
+    window.addEventListener('pointermove', (e) => {
+      if (!moved && Math.hypot(e.clientX - pressed.clientX, e.clientY - pressed.clientY) < 4) return;
+      moved = true;
+      move(at(e));
+    }, listen);
+    window.addEventListener('pointerup', (e) => { gesture.abort(); done(at(e), moved); }, listen);
+    window.addEventListener('pointercancel', (e) => { gesture.abort(); done(at(e), moved); }, listen);
+  }
+
+  /** Select what is under the pointer, and move or reshape it with the drag. */
+  function grab(e, from) {
+    const data = e.target.dataset;
+    const before = snapshot();
+    let item = null;
+    let move = null;
+    if (e.target.classList.contains('ed-handle')) {
+      item = selected();
+      const start = JSON.parse(JSON.stringify(item));
+      if (data.corner) {
+        const [cx, cy] = data.corner.split('').map(Number);
+        const fixed = [start.box.x + (1 - cx) * start.box.w, start.box.y + (1 - cy) * start.box.h];
+        move = (to) => {
+          const w = Math.max(0.005, cx ? to[0] / W - fixed[0] : fixed[0] - to[0] / W);
+          const h = Math.max(0.005, cy ? to[1] / H - fixed[1] : fixed[1] - to[1] / H);
+          item.box = { x: cx ? fixed[0] : fixed[0] - w, y: cy ? fixed[1] : fixed[1] - h, w, h };
+          measure(item);
+        };
+      } else if (data.vertex) {
+        const points = pointsOf(start);
+        move = (to) => { points[Number(data.vertex)] = to; setOutline(item, points); };
+      } else if (data.stepPoint) {
+        move = (to) => { item.stairs.path[Number(data.stepPoint)] = within(item.box, to).map((n) => clamp(n)); };
+      } else if (data.tip) move = (to) => { item.to = share(to); };
+      else if (data.end) {
+        move = (to) => {
+          const [other, mine] = data.end === '1' ? [[start.x2, start.y2], ['x1', 'y1']] : [[start.x1, start.y1], ['x2', 'y2']];
+          let p = straighten(unit(other), to);
+          if (!['wall', 'dim'].includes(item.kind)) {
+            const near = wallAt(p, reach(), side(unit(other), p).dir);
+            if (near) p = onWall(near.s, clamp(near.t, 0, near.s.length));
+          }
+          [item[mine[0]], item[mine[1]]] = share(p);
+        };
+      }
+    } else {
+      const g = e.target.closest('.ed-item');
+      if (!g) { select(null); draw(); panel(); return; }
+      if (g.dataset.line) {
+        let line = floor().lines.find((l) => l.id === g.dataset.line);
+        if (!line) line = adopt(readOpenings().find((l) => l.id === g.dataset.line));
+        item = line;
+        select({ kind: 'line', id: line.id });
+        const start = { ...line };
+        const s = side(unit([start.x1, start.y1]), unit([start.x2, start.y2]));
+        const middle = onWall(s, s.length / 2);
+        move = (to) => {
+          let centre = [middle[0] + to[0] - from[0], middle[1] + to[1] - from[1]];
+          let dir = s.dir;
+          const near = ['wall', 'dim'].includes(line.kind) ? null : wallAt(centre, reach());
+          if (near) {
+            centre = onWall(near.s, clamp(near.t, Math.min(s.length, near.s.length) / 2, near.s.length - Math.min(s.length, near.s.length) / 2));
+            dir = near.s.dir[0] * dir[0] + near.s.dir[1] * dir[1] < 0 ? near.s.dir.map((n) => -n) : near.s.dir;
+          }
+          const half = s.length / 2;
+          centre = [clamp(centre[0], Math.abs(dir[0]) * half, W - Math.abs(dir[0]) * half), clamp(centre[1], Math.abs(dir[1]) * half, H - Math.abs(dir[1]) * half)];
+          [line.x1, line.y1] = share([centre[0] - dir[0] * half, centre[1] - dir[1] * half]);
+          [line.x2, line.y2] = share([centre[0] + dir[0] * half, centre[1] + dir[1] * half]);
+        };
+      } else if (g.dataset.note) {
+        item = floor().notes.find((n) => n.id === g.dataset.note);
+        select({ kind: 'note', id: item.id });
+        const start = { ...item };
+        move = (to) => { [item.x, item.y] = share([X(start.x) + to[0] - from[0], Y(start.y) + to[1] - from[1]]); };
+      } else {
+        const kind = g.dataset.column ? 'column' : 'room';
+        item = floor()[LISTS[kind]].find((r) => r.id === (g.dataset.column || g.dataset.room));
+        select({ kind, id: item.id });
+        const box = { ...item.box };
+        move = (to) => {
+          item.box = { ...box, x: clamp(box.x + (to[0] - from[0]) / W, 0, 1 - box.w), y: clamp(box.y + (to[1] - from[1]) / H, 0, 1 - box.h) };
+          measure(item);
+        };
+      }
+    }
+    draw();
+    panel();
+    follow(e, (to) => { move(to); draw(); }, (to, moved) => { if (moved || snapshot() !== before) remember(before); draw(); panel(); });
+  }
+
+  // ---- tools, hints and the panel beside the drawing ----
+
+  function hint(message) {
+    const standing = pen
+      ? (pen.kind === 'shape' ? 'Click each corner. Click the first corner again, or press Finish, to close the shape.' : 'Click along the stairs, from the first step to the last. Then press Finish.')
+      : TOOLS.find(([id]) => id === tool)[2];
+    $('edHint').innerHTML = esc(message || standing) + (pen ? ' <button type="button" class="chip" data-pen="finish">Finish</button> <button type="button" class="chip" data-pen="cancel">Cancel</button>' : '');
+  }
+
+  function setTool(next) {
+    tool = next;
+    pen = next === 'shape' ? { kind: 'shape', points: [], at: null } : null;
+    svg.classList.toggle('drawing', next !== 'select');
+    host.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('selected', b.dataset.tool === next));
+    hint();
+    draw();
+  }
+
+  function setUnit() { $('edUnit').textContent = ui.unit === 'm' ? 'Metres' : 'Feet'; }
+
+  const field = (label, input) => '<label class="field">' + label + input + '</label>';
+  const chips = (key, list, chosen) => '<div class="chip-row">' + list.map(([value, label]) => '<button type="button" class="chip ' + (value === chosen ? 'selected' : '') + '" data-set="' + key + '" data-value="' + value + '">' + label + '</button>').join('') + '</div>';
+
+  function roomPanel(room) {
+    const stairs = room.type === 'staircase' ? '<p class="mono q">STAIRS GO</p>' + chips('flow', [['up', '↑ Up from here'], ['down', '↓ Down from here']], room.stairs && room.stairs.flow) +
+      '<div class="chip-row"><button type="button" class="chip" data-do="reverse">Turn arrow round</button><button type="button" class="chip" data-do="path">Draw the walking line</button></div>' : '';
+    return (room.question ? '<p class="ask"><b>AI asks:</b> ' + esc(room.question) + '</p>' : '') +
+      field('Name', '<input data-edit="name" maxlength="80" value="' + esc(room.name) + '">') +
+      field('What is it', '<select data-edit="type">' + types.map((t) => '<option' + (t === room.type ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>') +
+      field('Real width: corrects the scale of the whole floor', '<input data-edit="width" value="' + esc(showLength(room.w, ui.unit)) + '">') +
+      '<p class="picked">' + esc(showLength(room.w, ui.unit) + ' × ' + showLength(room.d, ui.unit)) + '</p>' + stairs +
+      '<p class="mono q">WALLS AROUND IT</p>' + chips('walls', [['auto', 'Usual'], ['yes', 'Yes'], ['no', 'None']], room.walls === undefined ? 'auto' : room.walls ? 'yes' : 'no') +
+      '<div class="row-actions">' + (room.question ? '<button type="button" class="chip" data-do="resolve">Answered ✓</button>' : '') + '<button type="button" class="chip" data-do="remove">Delete block</button></div>';
+  }
+
+  function linePanel(line) {
+    const long = length(unit([line.x1, line.y1]), unit([line.x2, line.y2]));
+    return '<b>' + (line.entrance ? 'Main entrance' : NAMES[line.kind]) + '</b>' +
+      (line.kind === 'dim' ? field('Length written on the plan: sets the scale of the whole floor', '<input data-edit="length" value="' + esc(showLength(long, ui.unit)) + '">') : '<p class="picked">' + esc(showLength(long, ui.unit)) + ' long</p>') +
+      (['door', 'window', 'gap'].includes(line.kind) && !isSeated(line) ? '<p class="ask">This is not on a wall, so it will not show in 3D. Drag it onto one.</p>' : '') +
+      (line.kind === 'door' ? '<label class="tick"><input type="checkbox" data-edit="entrance"' + (line.entrance ? ' checked' : '') + '> This is the main entrance</label><div class="chip-row"><button type="button" class="chip" data-do="hinge">Hinge on the other side</button><button type="button" class="chip" data-do="swing">Open the other way</button></div>' : '') +
+      '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete</button></div>';
+  }
+
+  function notePanel(note) {
+    return field('Text', '<textarea rows="2" maxlength="300" data-edit="text">' + esc(note.text) + '</textarea>') +
+      '<p class="mono q">SIZE</p>' + chips('size', [['12', 'Small'], ['16', 'Medium'], ['24', 'Large']], String(note.size)) +
+      '<div class="row-actions"><button type="button" class="chip" data-do="arrow">' + (note.to ? 'Remove arrow' : 'Add an arrow') + '</button><button type="button" class="chip" data-do="remove">Delete text</button></div>';
+  }
+
+  function columnPanel(column) {
+    return '<b>Column</b><p class="picked">' + esc(showLength(column.w, ui.unit) + ' × ' + showLength(column.d, ui.unit)) + '</p>' +
+      chips('shape', [['square', 'Square'], ['rect', 'Rectangle'], ['circular', 'Round']], column.shape) +
+      '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete column</button></div>';
+  }
+
+  function panel(write) {
+    const f = floor();
+    const item = selected();
+    const body = item && { room: roomPanel, line: linePanel, note: notePanel, column: columnPanel }[sel.kind](item);
+    $('side').innerHTML = (f.scaleSet === false ? '<p class="ask"><b>Set the scale first.</b> Choose Dimension, drag along any length written on the plan, and type it. Sizes are a guess until then.</p>' : '') +
+      (f.entranceQuestion ? '<p class="ask"><b>AI asks:</b> ' + esc(f.entranceQuestion) + '</p>' : '') +
+      (body ? '<div class="edit">' + body + '</div>' : field('Name of this floor', '<input data-edit="floorName" maxlength="80" value="' + esc(f.name) + '">')) +
+      '<div class="legend-list">' + f.rooms.slice().sort((a, b) => (b.question ? 1 : 0) - (a.question ? 1 : 0))
+        .map((r) => '<button type="button" class="legend ' + (sel && r.id === sel.id ? 'on' : '') + '" data-pick="' + esc(r.id) + '"><i style="background:' + r.color + '"></i>' + (r.question ? '? ' : '') + esc(r.name) + '<small>' + esc(showLength(r.w, ui.unit) + ' × ' + showLength(r.d, ui.unit)) + '</small></button>').join('') + '</div>';
+    if ((item && item.color) || colour) $('edColour').value = (item && item.color) || colour;
+    $('edUndo').disabled = !undo.length;
+    $('edRedo').disabled = !redo.length;
+    if (write) {
+      const input = $('side').querySelector('[data-edit=name], [data-edit=text], [data-edit=length]');
+      if (input) { input.focus({ preventScroll: true }); input.select(); }
+    }
+  }
+
+  function rescale(metresNow, metresReal) {
+    floor().scale = round(floor().scale * (metresReal / metresNow));
+    floor().scaleSet = true;
+    floor().rooms.forEach(measure);
+    floor().columns.forEach(measure);
+  }
+
+  function changeType(room, type) {
+    if (room.color === colours[room.type]) room.color = colours[type];
+    room.type = type;
+    room.question = '';
+    if (type === 'staircase' && !room.stairs) startStairs(room);
+  }
+
+  /** Text shows on the plan while it is typed, and counts as one change once done. */
+  function type(input) {
+    typing = typing || { before: snapshot(), text: selected().text };
+    selected().text = input.value;
+    draw();
+  }
+
+  function edit(input) {
+    const key = input.dataset.edit;
+    const item = selected();
+    if (key === 'text') {
+      item.text = input.value.trim() || typing.text;
+      remember(typing.before);
+      typing = null;
+      draw();
+      panel();
+      return;
+    }
+    if (key === 'width' || key === 'length') {
+      const real = readLength(input.value, ui.unit);
+      const now = key === 'width' ? item.box && item.box.w * floor().scale : length(unit([item.x1, item.y1]), unit([item.x2, item.y2]));
+      if (!real || !now) { hint('Write a length like 14\'3", 4.25 m or 4250 mm.'); panel(); return; }
+      remember();
+      rescale(now, real);
+    } else if (key === 'floorName') {
+      remember();
+      floor().name = input.value.trim() || floor().name;
+    } else if (key === 'entrance') {
+      remember();
+      if (input.checked) onlyEntrance(item); else delete item.entrance;
+    } else {
+      const value = input.value.trim();
+      if (!value) { panel(); return; }
+      remember();
+      if (key === 'type') changeType(item, value);
+      else item[key] = value;
+      const guess = key === 'name' && item.type === 'other' && WORDS.find(([words]) => words.test(value));
+      if (guess) changeType(item, guess[1]);
+    }
+    draw();
+    panel();
+  }
+
+  function act(button) {
+    const item = selected();
+    const { do: job, set, value } = button.dataset;
+    if (job === 'remove') { removeSelected(); return; }
+    if (job === 'path') {
+      tool = 'select';
+      pen = { kind: 'path', room: item.id, points: [], at: null };
+      svg.classList.add('drawing');
+      hint();
+      draw();
+      return;
+    }
+    remember();
+    if (job === 'resolve') item.question = '';
+    if (job === 'reverse') { if (!item.stairs) startStairs(item); item.stairs.path.reverse(); }
+    if (job === 'swing') item.flip = !item.flip;
+    // Swapping the ends moves the hinge; flipping as well keeps it opening to the same side.
+    if (job === 'hinge') Object.assign(item, { x1: item.x2, y1: item.y2, x2: item.x1, y2: item.y1, flip: !item.flip });
+    if (job === 'arrow') item.to = item.to ? null : share([X(item.x) + 90, Y(item.y) + 60]);
+    if (set === 'flow') { if (!item.stairs) startStairs(item); item.stairs.flow = value; }
+    if (set === 'walls') { if (value === 'auto') delete item.walls; else item.walls = value === 'yes'; }
+    if (set === 'size') item.size = Number(value);
+    if (set === 'shape') item.shape = value;
+    draw();
+    panel();
+  }
+
+  function setZoom(next) {
+    zoom = clamp(next, 1, 5);
+    sheet.style.width = zoom * 100 + '%';
+    draw();
+  }
+
+  const listen = { signal: off.signal };
+  svg.addEventListener('pointerdown', press, listen);
+  svg.addEventListener('pointermove', (e) => {
+    if (!pen || !pen.points.length) return;
+    pen.at = straighten(pen.points[pen.points.length - 1], at(e));
+    draw();
+  }, listen);
+  // A button must not take the focus first: that would redraw the panel under
+  // the click. What was being typed is kept, then the button does its work.
+  host.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); }, listen);
+  host.addEventListener('click', (e) => {
+    if (e.target.closest('button') && host.contains(document.activeElement)) document.activeElement.blur();
+  }, { ...listen, capture: true });
+  host.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.tool) { setTool(b.dataset.tool); return; }
+    if (b.dataset.pen === 'finish') finishPen();
+    if (b.dataset.pen === 'cancel') { setTool('select'); return; }
+    if (b.dataset.pick) { select({ kind: 'room', id: b.dataset.pick }); draw(); panel(); }
+    if (b.dataset.do || b.dataset.set) act(b);
+  }, listen);
+  $('side').addEventListener('change', (e) => { if (e.target.dataset.edit) edit(e.target); }, listen);
+  $('side').addEventListener('input', (e) => { if (e.target.dataset.edit === 'text') type(e.target); }, listen);
+  $('edColour').addEventListener('change', (e) => {
+    const item = selected();
+    // With nothing selected it is the colour of what is drawn next.
+    if (!item || !['room', 'note'].includes(sel.kind)) { colour = e.target.value; return; }
+    remember();
+    item.color = e.target.value;
+    draw();
+    panel();
+  }, listen);
+  $('edUndo').addEventListener('click', () => travel(undo, redo), listen);
+  $('edRedo').addEventListener('click', () => travel(redo, undo), listen);
+  $('edIn').addEventListener('click', () => setZoom(zoom * 1.4), listen);
+  $('edOut').addEventListener('click', () => setZoom(zoom / 1.4), listen);
+  $('edUnit').addEventListener('click', () => { ui.unit = ui.unit === 'm' ? 'ft' : 'm'; setUnit(); draw(); panel(); }, listen);
+  $('edSave').addEventListener('click', () => onSave($('edSave')), listen);
+  $('edClear').addEventListener('click', () => {
+    if (!confirm('Remove every mark on this floor? Undo brings them back.')) return;
+    remember();
+    Object.assign(floor(), { rooms: [], columns: [], lines: [], notes: [], entranceQuestion: '' });
+    select(null);
+    draw();
+    panel();
+  }, listen);
+  window.addEventListener('keydown', (e) => {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) travel(redo, undo); else travel(undo, redo); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { if (selected()) { e.preventDefault(); removeSelected(); } }
+    else if (e.key === 'Escape') setTool('select');
+    else if (e.key === 'Enter' && pen) finishPen();
+  }, listen);
+  const resized = new ResizeObserver(draw);
+  resized.observe(sheet);
+
+  ui.unit = ui.unit || 'ft';
+  setUnit();
+  setTool('select');
+  panel();
+  return { dispose() { off.abort(); resized.disconnect(); } };
+}

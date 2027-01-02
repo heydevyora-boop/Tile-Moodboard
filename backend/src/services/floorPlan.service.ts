@@ -83,6 +83,46 @@ export interface Room {
   brief: Brief;
   /** Where this room's w/d came from. */
   status: DataStatus;
+  /** A hand-drawn outline, clockwise, each point 0..1 of the box; absent for a plain rectangle. */
+  points?: Point[];
+  /** Set when the studio decides; absent leaves it to the kind of space. */
+  walls?: boolean;
+  stairs?: Stairs;
+}
+
+export type Point = [number, number];
+
+/** The way you walk from this floor: "up" to the floor above, "down" to the one below. */
+export interface Stairs {
+  flow: 'up' | 'down';
+  /** Walking line, first step to last, each point 0..1 of the room's box. */
+  path: Point[];
+}
+
+export const LINE_KINDS = ['wall', 'gap', 'door', 'window', 'dim'] as const;
+
+/** Drawn by hand over the plan; the ends are 0..1 of the drawing. "gap" is where there is no wall. */
+export interface PlanLine {
+  id: string;
+  kind: (typeof LINE_KINDS)[number];
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** Doors only. The hinge is at the first end; `flip` swings it to the other side. */
+  entrance?: boolean;
+  flip?: boolean;
+}
+
+/** Text on the drawing, with an arrow to `to` when it has one. */
+export interface PlanNote {
+  id: string;
+  text: string;
+  color: string;
+  size: number;
+  x: number;
+  y: number;
+  to: Point | null;
 }
 
 export const PATTERNS = ['straight', 'brick', 'diagonal'] as const;
@@ -121,6 +161,10 @@ export interface Floor {
   levelsStatus: DataStatus;
   /** Set only when no door could be told apart as the main entrance. */
   entranceQuestion: string;
+  /** False on a hand-marked plan until the studio gives one real length. */
+  scaleSet: boolean;
+  lines: PlanLine[];
+  notes: PlanNote[];
 }
 
 export interface Layout {
@@ -205,9 +249,14 @@ function openings(value: unknown): Opening[] {
     });
 }
 
-/** At most one door on a floor is ever the main entrance. */
-function enforceSingleEntrance(rooms: Room[]): void {
+/** At most one door on a floor is ever the main entrance; one drawn by hand comes first. */
+function enforceSingleEntrance(rooms: Room[], lines: PlanLine[]): void {
   let found = false;
+  for (const line of lines) {
+    if (!line.entrance) continue;
+    if (found) delete line.entrance;
+    else found = true;
+  }
   for (const room of rooms) {
     for (const door of room.doors) {
       if (!door.entrance) continue;
@@ -271,6 +320,64 @@ function box(value: unknown): Box | null {
   return { x, y, w: Math.min(1 - x, Math.max(0.005, Number(b.w))), h: Math.min(1 - y, Math.max(0.005, Number(b.h))) };
 }
 
+const share = (value: unknown) => Math.round(Math.min(1, Math.max(0, Number(value))) * 10_000) / 10_000;
+const safeId = (value: unknown, fallback: string) => (typeof value === 'string' && /^[\w-]{1,40}$/.test(value) ? value : fallback);
+
+function points(value: unknown, least: number): Point[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = value
+    .filter((p): p is Point => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+    .slice(0, 60)
+    .map((p): Point => [share(p[0]), share(p[1])]);
+  return list.length >= least ? list : undefined;
+}
+
+function stairsOf(value: unknown): Stairs | undefined {
+  const raw = value as Stairs | null | undefined;
+  const path = points(raw?.path, 2);
+  return path && { flow: raw?.flow === 'down' ? 'down' : 'up', path };
+}
+
+function parseLines(value: unknown): PlanLine[] {
+  if (!Array.isArray(value)) return [];
+  return (value as PlanLine[])
+    .filter((l) => l && LINE_KINDS.includes(l.kind) && [l.x1, l.y1, l.x2, l.y2].every((n) => Number.isFinite(Number(n))))
+    .slice(0, 400)
+    .map((l, i) => ({
+      id: safeId(l.id, `l${i + 1}`),
+      kind: l.kind,
+      x1: share(l.x1), y1: share(l.y1), x2: share(l.x2), y2: share(l.y2),
+      ...(l.kind === 'door' && l.entrance === true ? { entrance: true } : {}),
+      ...(l.kind === 'door' && l.flip === true ? { flip: true } : {}),
+    }));
+}
+
+function parseNotes(value: unknown): PlanNote[] {
+  if (!Array.isArray(value)) return [];
+  return (value as PlanNote[])
+    .filter((n) => n && String(n.text ?? '').trim() && Number.isFinite(Number(n.x)) && Number.isFinite(Number(n.y)))
+    .slice(0, 200)
+    .map((n, i) => ({
+      id: safeId(n.id, `n${i + 1}`),
+      text: String(n.text).trim().slice(0, 300),
+      color: /^#[0-9a-f]{6}$/i.test(n.color) ? n.color : '#1a1512',
+      size: num(n.size, 16, 8, 60),
+      x: share(n.x),
+      y: share(n.y),
+      to: points([n.to], 1)?.[0] ?? null,
+    }));
+}
+
+/** Floor area in square metres, following a hand-drawn outline. */
+export function areaOf(room: Room): number {
+  if (!room.points) return round(room.w * room.d);
+  const twice = room.points.reduce((sum, [x, y], i, all) => {
+    const [nx, ny] = all[(i + 1) % all.length];
+    return sum + x * ny - nx * y;
+  }, 0);
+  return round((Math.abs(twice) / 2) * room.w * room.d);
+}
+
 function words(value: unknown): string[] {
   return Array.isArray(value) ? value.map((v) => text(v, '')).filter(Boolean).slice(0, 6) : [];
 }
@@ -295,6 +402,8 @@ export function normaliseLayout(raw: unknown, origin: 'ai' | 'user' = 'ai'): Lay
           seen.add(id);
           const type: RoomType = ROOM_TYPES.includes(r.type) ? r.type : 'other';
           const marked = box(r.box);
+          const outline = marked ? points(r.points, 3) : undefined;
+          const stairs = type === 'staircase' ? stairsOf(r.stairs) : undefined;
           // The marked box is the truth where there is one: moving it on
           // the drawing moves the space in 3D.
           const at = marked && scale
@@ -328,9 +437,13 @@ export function normaliseLayout(raw: unknown, origin: 'ai' | 'user' = 'ai'): Lay
               match: r.brief?.match === true,
             },
             status: statusOf(r.status, origin, (r as unknown as Record<string, unknown>).dimensionSource === 'written'),
+            ...(outline ? { points: outline } : {}),
+            ...(typeof r.walls === 'boolean' ? { walls: r.walls } : {}),
+            ...(stairs ? { stairs } : {}),
           };
         });
-      enforceSingleEntrance(rooms);
+      const lines = parseLines(floor?.lines);
+      enforceSingleEntrance(rooms, lines);
       const hasWallHeight = floor?.wallHeight != null;
       const hasWallThickness = floor?.wallThickness != null;
       const hasFfl = floor?.ffl != null;
@@ -346,9 +459,29 @@ export function normaliseLayout(raw: unknown, origin: 'ai' | 'user' = 'ai'): Lay
         ffl: num(floor?.ffl, 0, -2, 20),
         levelsStatus: statusOf(floor?.levelsStatus, origin, hasWallHeight || hasWallThickness || hasFfl),
         entranceQuestion: text(floor?.entranceQuestion, ''),
+        scaleSet: floor?.scaleSet !== false,
+        lines,
+        notes: parseNotes(floor?.notes),
       };
-    }).filter((floor) => floor.rooms.length > 0),
+    }),
   };
+}
+
+/** Metres across a drawing nobody has measured yet; the studio corrects it in the editor. */
+const UNMEASURED_SCALE = 15;
+
+/** An empty floor per drawing, for a plan the studio marks up itself. */
+export function blankLayout(files: PlanFile[]): Layout {
+  return normaliseLayout({
+    floors: files.map((file, page) => ({
+      name: files.length > 1 ? `Page ${page + 1}` : 'Floor plan',
+      page,
+      aspect: (file.width || 1) / (file.height || 1),
+      scale: UNMEASURED_SCALE,
+      scaleSet: false,
+      rooms: [],
+    })),
+  });
 }
 
 interface ReadRoom { box?: number[]; w?: number; d?: number; [key: string]: unknown }
@@ -527,6 +660,7 @@ export async function analysePlan(files: PlanFile[], userId?: string, detail?: s
   });
 
   const layout = normaliseLayout({ floors });
+  layout.floors = layout.floors.filter((floor) => floor.rooms.length > 0);
   if (layout.floors.length === 0) {
     throw AppError.badRequest('No rooms could be read from this file. Upload a clear floor plan drawing.');
   }
@@ -722,7 +856,7 @@ export async function chooseTiles(layout: Layout, userId?: string, detail?: stri
     own ? `\nTHE STUDIO'S INSTRUCTIONS (follow them over the general rules):\n${own}` : '',
     '\nSPACES:',
     JSON.stringify(rooms.map((r) => ({
-      id: r.id, name: r.name, type: r.type, areaM2: round(r.w * r.d),
+      id: r.id, name: r.name, type: r.type, areaM2: areaOf(r),
       themes: r.brief.themes, colours: r.brief.colours, size: r.brief.size || undefined, note: r.brief.note || undefined, match: r.brief.match,
     }))),
     '\nCATALOG:',
