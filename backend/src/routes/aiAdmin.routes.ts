@@ -10,6 +10,7 @@ import { catchAsync } from '@utils/catchAsync';
 import { AppError } from '@utils/AppError';
 import * as usage from '@services/aiUsage.service';
 import * as instructions from '@services/aiInstruction.service';
+import { STANDING_INSTRUCTIONS } from '@services/floorPlanInstructions';
 
 const router = Router();
 router.use(authenticate, authorize('OWNER', 'ADMIN'));
@@ -40,7 +41,7 @@ router.get('/instructions', catchAsync(async (_req: Request, res: Response) => {
     prisma.aiInstruction.findMany(),
     prisma.aiReference.findMany({ orderBy: { createdAt: 'asc' } }),
   ]);
-  res.json({ success: true, data: { texts, references } });
+  res.json({ success: true, data: { texts, references, standing: STANDING_INSTRUCTIONS } });
 }));
 
 router.put('/instructions/:key', catchAsync(async (req: Request, res: Response) => {

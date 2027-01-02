@@ -19,13 +19,12 @@ import { TileType } from '@prisma/client';
 import { prisma } from '@db/connection';
 import { config } from '@config/index';
 import { AppError } from '@utils/AppError';
-import { isRealImageBuffer } from '@utils/fileSignature';
 import { logger } from '@utils/logger';
 import { geminiClient, GeminiError, type GenerateContentOptions } from '@services/gemini.service';
 import { instructionsFor, referenceImagesFor } from '@services/aiInstruction.service';
 import { fetchReferenceImage } from '@services/libraryMatch.service';
-import { googleDriveClient } from '@services/googleDrive.service';
-import { driveFileIdFromUrl, normalizeDriveImageUrl, toDriveFetchUrl } from '@services/referenceImages.service';
+import { drivePicture, MAX_PICTURE_BYTES, type Picture } from '@services/floorPlanPicture.service';
+import { driveFileIdFromUrl, normalizeDriveImageUrl } from '@services/referenceImages.service';
 
 export const ROOM_TYPES = [
   'living', 'dining', 'bedroom', 'kitchen', 'bathroom', 'powder', 'vanity',
@@ -1308,33 +1307,44 @@ export async function photoRender(room: Room, snapshot: string, userId?: string,
   });
 }
 
-/** Vercel refuses a reply over 4.5 MB. */
-const MAX_PICTURE_BYTES = 4_300_000;
-
 /**
  * A tile's picture, served from this host: WebGL refuses a texture from
- * another origin that sends no CORS header, and Drive sends none.
+ * another origin that sends no CORS header, and Drive sends none. Comes
+ * back as the reason, in words, when there is no picture to be had.
  */
-export async function readTileImage(imageUrl: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+export async function tilePicture(imageUrl: string | null | undefined, width?: number): Promise<Picture | string> {
+  if (!imageUrl) return 'This tile has no picture in the catalog.';
   if (imageUrl.startsWith('/static/extracted/')) {
     const file = extractedFile(imageUrl);
-    if (!file) return null;
+    if (!file) return 'This tile’s picture file is no longer on the server.';
     const ext = path.extname(file).slice(1).toLowerCase();
     return { bytes: fs.readFileSync(file), mimeType: `image/${ext === 'jpg' ? 'jpeg' : ext || 'jpeg'}` };
   }
-  if (!/^https?:\/\//i.test(imageUrl)) return null;
-  // A Drive original can be bigger than the host lets a reply be, so the
-  // reduced copy the catalog itself shows comes first.
-  const reduced = await fetchReferenceImage(toDriveFetchUrl(imageUrl, 1600));
-  if (reduced && reduced.bytes.length <= MAX_PICTURE_BYTES) return reduced;
+  if (!/^https?:\/\//i.test(imageUrl)) return 'This tile’s picture address in the catalog cannot be opened.';
   const driveId = driveFileIdFromUrl(imageUrl);
-  if (!driveId) return null;
-  try {
-    const got = await googleDriveClient.downloadFile(driveId);
-    return isRealImageBuffer(got.bytes) && got.bytes.length <= MAX_PICTURE_BYTES ? got : null;
-  } catch {
-    return null;
-  }
+  if (driveId) return drivePicture(driveId, width);
+  const got = await fetchReferenceImage(imageUrl);
+  return got && got.bytes.length <= MAX_PICTURE_BYTES ? got : 'This tile’s picture could not be downloaded from its address.';
+}
+
+/** A reply carries at most this much of any one small picture. */
+const MAX_SMALL_BYTES = 300_000;
+
+/** Small pictures of several tiles in one answer: one request each would soon reach the request limit. */
+export async function smallPictures(ids: string[]): Promise<Record<string, { src?: string; reason?: string }>> {
+  const tiles = await prisma.tile.findMany({ where: { id: { in: ids } }, select: { id: true, imageUrl: true } });
+  const found = await Promise.all(tiles.map(async ({ id, imageUrl }) => {
+    const got = await tilePicture(imageUrl, 400);
+    if (typeof got === 'string') return [id, { reason: got }] as const;
+    if (got.bytes.length > MAX_SMALL_BYTES) return [id, { reason: 'This tile’s picture is too large for a small preview.' }] as const;
+    return [id, { src: `data:${got.mimeType};base64,${got.bytes.toString('base64')}` }] as const;
+  }));
+  return Object.fromEntries(found);
+}
+
+async function readTileImage(imageUrl: string): Promise<Picture | null> {
+  const got = await tilePicture(imageUrl);
+  return typeof got === 'string' ? null : got;
 }
 
 export function newToken(): string {

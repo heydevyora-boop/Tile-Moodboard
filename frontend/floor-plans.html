@@ -42,7 +42,8 @@
 <script src="assets/api-client.js"></script>
 <script src="assets/studio-shell.js"></script>
 <script type="module">
-  import { createViewer, mendPictures } from './assets/floorplan-3d.js';
+  import { createViewer } from './assets/floorplan-3d.js';
+  import { timing, watchPictures } from './assets/floorplan-loading.js';
   import { createEditor, overlayOf } from './assets/floorplan-editor.js';
   import * as pdfjs from './assets/vendor/pdfjs/pdf.min.mjs';
   pdfjs.GlobalWorkerOptions.workerSrc = './assets/vendor/pdfjs/pdf.worker.min.mjs';
@@ -71,7 +72,10 @@
   };
   const tileUrl = (id) => CasaApi.floorPlans.tileImageUrl(plan.token, id);
   const picture = (tile) => '<img alt="' + esc(tile.name) + '" data-tile-pic="' + esc(tile.id) + '" src="' + esc(CasaApi.resolveBackendImageUrl(tile.imageUrl)) + '">';
-  const view3d = (host) => createViewer(host, { layout: plan.layout, tiles: plan.tiles, textureUrl: tileUrl, onMissing: (tile) => say('The picture of “' + tile.name + '” could not be loaded, so the 3D shows a plain colour there. Choose another tile, or check its picture in the catalog.') });
+  const view3d = (host) => createViewer(host, { layout: plan.layout, tiles: plan.tiles, textureUrl: tileUrl, onMissing: async (tile) => {
+    const why = await fetch(tileUrl(tile.id)).then((r) => r.json()).then((r) => r.message).catch(() => '');
+    say('“' + tile.name + '” has no picture, so the 3D shows a plain colour there. ' + (why || '') + ' Choose another tile, or check its picture in the catalog.');
+  } });
   const say = (message) => { const el = document.getElementById('note'); if (el) el.textContent = message || ''; };
 
   // ---- list and upload -------------------------------------------------
@@ -86,15 +90,18 @@
       '<label class="field">Architect or client (optional)<input id="clientName" maxlength="120"></label>' +
       '<label class="field">Floor plan: image or PDF, up to 4 pages<input id="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple required></label>' +
       '<div class="row-actions"><button class="btn-primary mono" id="go" type="submit">ANALYSE PLAN WITH AI</button><button class="btn-secondary mono" id="manual" type="submit">MARK IT MYSELF, WITHOUT AI</button></div>' +
-      '<div class="err" id="note">' + esc(message || '') + '</div></form><div class="sessions-list" id="plans">Loading…</div></div>';
+      '<div class="err" id="note">' + esc(message || '') + '</div></form><div class="sessions-list" id="plans"></div></div>';
     document.getElementById('uploadForm').addEventListener('submit', upload);
+    const wait = timing(document.getElementById('plans'), 'Loading…', { key: 'list' });
     try {
       const plans = await CasaApi.floorPlans.list();
+      wait.stop();
       const box = document.getElementById('plans');
       if (!box) return;
       box.innerHTML = plans.length ? plans.map((p) => '<button class="session-row" data-open="' + esc(p.id) + '"><span class="session-main"><span class="client serif">' + esc(p.title) + '</span><span class="meta mono">' + esc([p.clientName, p.spaces + ' SPACES', new Date(p.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')) + '</span></span><span class="status-pill mono ' + (p.published ? 'approved' : 'neutral') + '">' + (p.published ? 'SHARED' : 'DRAFT') + '</span></button>').join('') : '<p class="page-sub">No floor plans yet.</p>';
       on('[data-open]', 'click', (el) => open(el.dataset.open));
     } catch (err) {
+      wait.stop(false);
       const box = document.getElementById('plans');
       if (box) box.innerHTML = '<p class="err">' + esc(err.message) + '</p>';
     }
@@ -143,8 +150,7 @@
     const manual = event.submitter === byHand;
     say('');
     go.disabled = byHand.disabled = true;
-    if (manual) byHand.textContent = 'OPENING THE EDITOR…';
-    else go.textContent = 'AI IS READING THE PLAN… UP TO TWO MINUTES WITH ITS CHECK';
+    const wait = manual ? timing(byHand, 'OPENING THE EDITOR…', { key: 'manual' }) : timing(go, 'AI IS READING THE PLAN, THEN CHECKS IT… UP TO TWO MINUTES', { key: 'read' });
     try {
       const files = [];
       for (const file of Array.from(document.getElementById('files').files)) files.push(...await pagesOf(file));
@@ -152,15 +158,17 @@
       plan = await CasaApi.floorPlans.create({ title: document.getElementById('title').value, clientName: document.getElementById('clientName').value, files, manual });
       if (!manual) {
         // The AI then sees its own marks on the plan and corrects them; without that the first reading stands.
-        go.textContent = 'AI IS CHECKING ITS OWN MARKS…';
+        wait.say('AI IS CHECKING ITS OWN MARKS…');
         try {
           const overlays = [];
           for (const floor of plan.layout.floors) overlays.push(await overlayOf(plan.files[floor.page], floor));
           plan = await CasaApi.floorPlans.recheck(plan.id, overlays);
         } catch (err) { console.warn('Second look skipped:', err.message); }
       }
+      wait.stop();
       start('markup');
     } catch (err) {
+      wait.stop(false);
       say((err.message || 'Could not read this plan.').replace(/[.\s]*$/, '.') + (manual ? '' : ' You can also mark it yourself, without AI.'));
       go.disabled = byHand.disabled = false;
       go.textContent = 'ANALYSE PLAN WITH AI';
@@ -169,11 +177,14 @@
   }
 
   async function open(id) {
-    main().innerHTML = '<p class="page-sub">Loading…</p>';
+    main().innerHTML = '<p class="page-sub"></p>';
+    const wait = timing(main().firstChild, 'Opening the plan…', { key: 'open' });
     try {
       plan = await CasaApi.floorPlans.get(id);
+      wait.stop();
       start(rooms().some((r) => r.floorTileId) ? 'tiles' : 'markup');
     } catch (err) {
+      wait.stop(false);
       showList(err.message);
     }
   }
@@ -188,7 +199,13 @@
   // ---- frame -----------------------------------------------------------
 
   async function save(extra) {
-    const saved = await CasaApi.floorPlans.update(plan.id, Object.assign({ layout: plan.layout }, extra));
+    const note = document.getElementById('note');
+    const wait = timing(note || (() => {}), 'Saving…', { after: 700 });
+    let saved;
+    try { saved = await CasaApi.floorPlans.update(plan.id, Object.assign({ layout: plan.layout }, extra)); } finally {
+      wait.stop();
+      if (note && note.textContent.startsWith('Saving…')) note.textContent = '';
+    }
     Object.assign(plan, { published: saved.published, renders: saved.renders, requests: saved.requests });
     // The viewer holds these two objects, so they are updated in place.
     Object.assign(plan.tiles, saved.tiles);
@@ -243,8 +260,8 @@
   function tilesStep() {
     const floor = plan.layout.floors[ui.floor];
     if (!floor.rooms.some((r) => r.id === ui.room)) ui.room = (floor.rooms.find((r) => !NOT_TILED.includes(r.type)) || floor.rooms[0]).id;
-    document.getElementById('step').innerHTML = '<p class="page-sub">Animated 2D: drag to rotate 360°, scroll to zoom, click a space, then pick its tiles.</p>' +
-      '<div class="markup"><div class="stage3d" id="stage3d"><button class="chip spin" id="spin">Rotate 360°</button></div><div class="side" id="side"></div></div>' +
+    document.getElementById('step').innerHTML = '<p class="page-sub">Drag to rotate it 360° and tilt it, scroll, pinch or use + and − to zoom, click a space, then pick its tiles.</p>' +
+      '<div class="markup"><div class="stage3d" id="stage3d"><div class="spin"><button class="chip" id="spin">Rotate 360°</button><button class="chip" data-zoom="1.35" title="Zoom out" aria-label="Zoom out">−</button><button class="chip" data-zoom="0.74" title="Zoom in" aria-label="Zoom in">+</button></div></div><div class="side" id="side"></div></div>' +
       '<div class="row-actions"><button class="btn-primary mono" id="render3d">NEXT: 3D &amp; SHARE LINK</button></div>';
     viewer = view3d(document.getElementById('stage3d'));
     viewer.setMode('top');
@@ -252,6 +269,7 @@
     viewer.onPick((id) => { ui.room = id; tileSide(); });
     let spinning = false;
     document.getElementById('spin').addEventListener('click', (e) => { spinning = !spinning; viewer.setAutoRotate(spinning); e.target.classList.toggle('selected', spinning); });
+    on('[data-zoom]', 'click', (el) => viewer.zoom(Number(el.dataset.zoom)));
     document.getElementById('render3d').addEventListener('click', () => go('share'));
     tileSide();
   }
@@ -279,7 +297,7 @@
       '<div class="filters"><select data-filter="brand">' + option('', 'All companies', f.brand) + facets.brands.map((v) => option(v, v, f.brand)).join('') + '</select>' +
       '<select data-filter="size">' + option('', 'All sizes', f.size) + facets.sizes.map((v) => option(v, v, f.size)).join('') + '</select>' +
       '<select data-filter="category">' + option('', 'All categories', f.category) + facets.categories.map((v) => option(v, v.replace(/_/g, ' ').toLowerCase(), f.category)).join('') + '</select></div>' +
-      '<div class="swatches" id="results">Searching…</div>';
+      '<div class="swatches" id="results"></div>';
     const side = document.getElementById('side');
     const targets = () => (document.getElementById('same').checked ? rooms().filter((r) => r.type === room.type) : [room]);
     const applied = async () => {
@@ -307,8 +325,10 @@
     const search = async () => {
       const mine = ++latest;
       const box = side.querySelector('#results');
+      const wait = timing((text) => { if (mine === latest) box.textContent = text; }, 'Searching…', { key: 'search' });
       try {
         const found = await CasaApi.floorPlans.searchTiles(ui.filter);
+        wait.stop();
         if (mine !== latest || !box.isConnected) return;
         box.innerHTML = found.length ? '' : '<p class="page-sub">No tiles match.</p>';
         found.forEach((tile) => {
@@ -321,6 +341,7 @@
           box.appendChild(b);
         });
       } catch (err) {
+        wait.stop(false);
         if (box.isConnected) box.innerHTML = '<p class="err">' + esc(err.message) + '</p>';
       }
     };
@@ -381,15 +402,17 @@
       const label = button.textContent;
       const buttons = main().querySelectorAll('[data-decide]');
       buttons.forEach((b) => { b.disabled = true; });
-      button.textContent = 'AI IS CHOOSING TILES…';
+      const wait = timing(button, 'AI IS CHOOSING TILES…', { key: 'choose' });
       try {
         // A space nobody spoke for goes along with the rest of the plan.
         list.forEach((room) => { room.brief.match = !isSet(room); });
         await save();
         plan = await CasaApi.floorPlans.aiTiles(plan.id, whole);
+        wait.stop();
         ui.room = null;
         go('tiles');
       } catch (err) {
+        wait.stop(false);
         say(err.message);
         buttons.forEach((b) => { b.disabled = false; });
         button.textContent = label;
@@ -431,7 +454,7 @@
     on('[data-photo]', 'click', async (el) => {
       on('[data-photo]', 'click', () => {});
       main().querySelectorAll('[data-photo]').forEach((b) => { b.disabled = true; });
-      el.textContent = 'Rendering… up to a minute';
+      const wait = timing(el, 'Rendering…', { key: 'photo' });
       try {
         const id = el.dataset.photo;
         const floor = plan.layout.floors.findIndex((f) => f.rooms.some((r) => r.id === id));
@@ -442,8 +465,10 @@
         drop();
         const saved = await CasaApi.floorPlans.render(plan.id, id, snapshot);
         plan.renders = saved.renders;
+        wait.stop();
         go('share');
       } catch (err) {
+        wait.stop(false);
         go('share');
         say(err.message);
       }
@@ -451,7 +476,7 @@
   }
 
   await Studio.boot('floorplans');
-  mendPictures(main(), tileUrl);
+  watchPictures(main(), (ids) => CasaApi.floorPlans.smallPictures(ids));
   CasaApi.floorPlans.facets().then((f) => { facets = f; }).catch(() => {});
   showList();
 </script>

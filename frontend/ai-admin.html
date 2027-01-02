@@ -97,7 +97,8 @@
     const has = (key) => data.texts.some((t) => t.key === key && t.text.trim()) || data.references.some((r) => r.key === key);
     document.getElementById('body').innerHTML =
       '<div class="panel"><label class="field">Which step or room<select id="area">' + AREAS.map(([key, label]) => '<option value="' + key + '"' + (key === area ? ' selected' : '') + '>' + (has(key) ? '● ' : '') + label + '</option>').join('') + '</select></label>' +
-      '<label class="field full">System instruction<textarea id="text" rows="10" maxlength="8000" placeholder="e.g. Bathroom floors must be matte, 600x600. Feature wall behind the basin in a fluted tile…">' + esc(text) + '</textarea></label>' +
+      (data.standing[area] ? '<label class="field full">System instruction, always given to the AI<textarea rows="16" readonly>' + esc(data.standing[area]) + '</textarea></label>' : '') +
+      '<label class="field full">' + (data.standing[area] ? 'Your additions to it' : 'System instruction') + '<textarea id="text" rows="10" maxlength="8000" placeholder="e.g. Bathroom floors must be matte, 600x600. Feature wall behind the basin in a fluted tile…">' + esc(text) + '</textarea></label>' +
       '<div class="row-actions"><button class="btn-primary mono" id="saveText">SAVE INSTRUCTION</button></div></div>' +
       '<div class="panel"><h3 class="serif">Reference images and videos</h3><p class="page-sub">JPG, PNG, WEBP, MP4, MOV or WEBM, up to 15 MB each. The AI reads each once and writes a note you can edit; the note guides later work. Photo renders also see the latest 2 images.</p>' +
       '<input type="file" id="files" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm">' +

@@ -6,6 +6,7 @@
  * walls and where there is none, doors, windows, columns, the way stairs
  * run, text with arrows, and dimensions.
  */
+import { timing } from './floorplan-loading.js';
 import {
   outline, sidesOf, side, along, straightPath, SIDES, pushSide, pullCorner, isSquareCorner, cutOut, cutInTwo, lineOutside, arrowsOf,
 } from './floorplan-geometry.js';
@@ -752,12 +753,14 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     const box = boxOf(item);
     const label = { room: () => item.name + ' (' + item.type + ')', column: () => item.shape + ' column', item: () => ITEMS.find(([id]) => id === item.type)[1], line: () => NAMES[item.kind] }[kind]();
     button.disabled = true;
-    button.textContent = 'AI is looking over the plan…';
-    hint('The AI is looking for everything like “' + label + '”. This takes a few seconds.');
+    const wait = timing(button, 'AI is looking over the plan…', { key: 'similar' });
+    hint('The AI is looking for everything like “' + label + '”.');
     let found;
     try {
       found = await onSimilar({ page: floor().page, kind: kindOf(item), label, box: Object.fromEntries(Object.entries(box).map(([key, n]) => [key, fine(n)])), sample: closeUp(box) });
+      wait.stop();
     } catch (err) {
+      wait.stop(false);
       if (!off.signal.aborted) { panel(); hint(err.message || 'The AI could not look this time. Please try again.'); }
       return;
     }

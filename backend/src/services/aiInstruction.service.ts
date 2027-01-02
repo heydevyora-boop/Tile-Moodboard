@@ -8,6 +8,7 @@
 import { prisma } from '@db/connection';
 import { AppError } from '@utils/AppError';
 import { geminiClient } from '@services/gemini.service';
+import { STANDING_INSTRUCTIONS } from '@services/floorPlanInstructions';
 
 export const MAX_REFERENCE_BYTES = 15 * 1024 * 1024;
 export const REFERENCE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm'];
@@ -47,24 +48,21 @@ export async function readReference(id: string, userId?: string) {
   return prisma.aiReference.update({ where: { id }, data: { notes, ready: true } });
 }
 
-/** The instruction and reference notes for these keys, as one prompt block. */
+/** The standing instruction, the studio's own and its reference notes for these keys, as one prompt block. */
 export async function instructionsFor(keys: string[]): Promise<string> {
-  try {
-    const [texts, references] = await Promise.all([
-      prisma.aiInstruction.findMany({ where: { key: { in: keys } } }),
-      prisma.aiReference.findMany({ where: { key: { in: keys }, ready: true }, take: 30, orderBy: { createdAt: 'desc' } }),
-    ]);
-    return keys.map((key) => {
-      const lines = [
-        texts.find((t) => t.key === key)?.text.trim(),
-        ...references.filter((r) => r.key === key && r.notes && !r.notes.startsWith('(Not read'))
-          .map((r) => `Reference "${r.name}": ${r.notes}`),
-      ].filter(Boolean);
-      return lines.length ? `[${key}]\n${lines.join('\n')}` : '';
-    }).filter(Boolean).join('\n\n');
-  } catch {
-    return '';
-  }
+  const [texts, references] = await Promise.all([
+    prisma.aiInstruction.findMany({ where: { key: { in: keys } } }),
+    prisma.aiReference.findMany({ where: { key: { in: keys }, ready: true }, take: 30, orderBy: { createdAt: 'desc' } }),
+  ]).catch(() => [[], []] as [{ key: string; text: string }[], { key: string; name: string; notes: string | null }[]]);
+  return keys.map((key) => {
+    const lines = [
+      STANDING_INSTRUCTIONS[key],
+      texts.find((t) => t.key === key)?.text.trim(),
+      ...references.filter((r) => r.key === key && r.notes && !r.notes.startsWith('(Not read'))
+        .map((r) => `Reference "${r.name}": ${r.notes}`),
+    ].filter(Boolean);
+    return lines.length ? `[${key}]\n${lines.join('\n')}` : '';
+  }).filter(Boolean).join('\n\n');
 }
 
 /** Up to `limit` reference pictures themselves, for the image model. */

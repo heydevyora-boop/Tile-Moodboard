@@ -9,6 +9,7 @@
  *     POST   /floor-plans            upload drawings, read them, suggest tiles
  *     GET    /floor-plans            list
  *     GET    /floor-plans/tiles      search the catalog to swap a tile
+ *     GET    /floor-plans/tiles/pictures   small pictures of catalog tiles
  *     GET    /floor-plans/:id        one plan, with its drawings
  *     PATCH  /floor-plans/:id        save corrections / publish
  *     POST   /floor-plans/:id/recheck   the AI corrects its own first reading
@@ -151,8 +152,8 @@ router.get('/public/:token/tiles/:tileId', catchAsync(async (req: Request, res: 
   if (!row || !floorPlan.tileIdsIn(layoutOf(row)).includes(tileId)) throw AppError.notFound('Picture not found');
 
   const tile = await prisma.tile.findUnique({ where: { id: tileId }, select: { imageUrl: true } });
-  const image = tile?.imageUrl ? await floorPlan.readTileImage(tile.imageUrl) : null;
-  if (!image) throw AppError.notFound('Picture not found');
+  const image = await floorPlan.tilePicture(tile?.imageUrl);
+  if (typeof image === 'string') throw AppError.notFound(image);
 
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Content-Type', image.mimeType.startsWith('image/') ? image.mimeType : 'image/jpeg');
@@ -206,6 +207,14 @@ router.get('/tiles', catchAsync(async (req: Request, res: Response) => {
     success: true,
     data: await floorPlan.searchTiles({ search: q('search'), brand: q('brand'), size: q('size'), category: q('category') }),
   });
+}));
+
+/** Small pictures of any catalog tiles: ones being looked at are in no plan yet. */
+router.get('/tiles/pictures', catchAsync(async (req: Request, res: Response) => {
+  const ids = String(req.query.ids ?? '').split(',').filter(Boolean).slice(0, 12);
+  const data = await floorPlan.smallPictures(ids);
+  res.setHeader('Cache-Control', Object.values(data).every((p) => p.src) ? 'private, max-age=86400' : 'no-store');
+  res.json({ success: true, data });
 }));
 
 router.get('/facets', catchAsync(async (_req: Request, res: Response) => {

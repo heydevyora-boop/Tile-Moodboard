@@ -199,7 +199,9 @@
   .ask { background:#FCEFD8; border-radius:9px; padding:10px; font-size:13px; }
   .stage3d { position:relative; height:640px; border:1px solid var(--line); border-radius:14px; overflow:hidden; }
   .stage3d canvas { display:block; touch-action:none; }
-  .spin { position:absolute; z-index:1; right:10px; top:10px; }
+  .spin { position:absolute; z-index:1; right:10px; top:10px; display:flex; gap:6px; }
+  #mainContent [data-loading] { position:relative; }
+  #mainContent [data-loading]::after { content:attr(data-loading); position:absolute; inset:0; display:grid; place-items:center; background:rgba(238,238,238,.9); color:var(--muted); font-size:11px; }
   .picks { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .pick { padding:0; border:2px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; cursor:pointer; font-size:12px; }
   .pick.on { border-color:var(--gold); box-shadow:0 0 0 2px var(--gold); }

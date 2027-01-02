@@ -4216,6 +4216,7 @@ const ai = {
     update: (id, body) => apiFetch(`/floor-plans/${id}`, { method: 'PATCH', body }).then((r) => r.data),
     remove: (id) => apiFetch(`/floor-plans/${id}`, { method: 'DELETE' }),
     searchTiles: (query) => apiFetch(`/floor-plans/tiles${qs(query)}`).then((r) => r.data),
+    smallPictures: (ids) => apiFetch(`/floor-plans/tiles/pictures${qs({ ids: ids.join(',') })}`).then((r) => r.data),
     facets: () => apiFetch('/floor-plans/facets').then((r) => r.data),
     aiTiles: (id, whole) => apiFetch(`/floor-plans/${id}/ai-tiles`, { method: 'POST', body: whole || {} }).then((r) => r.data),
     recheck: (id, overlays) => apiFetch(`/floor-plans/${id}/recheck`, { method: 'POST', body: { overlays } }).then((r) => r.data),

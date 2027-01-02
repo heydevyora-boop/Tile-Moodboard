@@ -33,6 +33,9 @@
   .tname { font-size:12px; color:var(--muted); margin:6px 0 0; }
   .tools { position:absolute; z-index:1; right:12px; top:12px; display:flex; gap:8px; }
   .note { position:absolute; z-index:1; left:12px; bottom:10px; font-size:11px; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.65); pointer-events:none; }
+  [data-loading] { position:relative; }
+  [data-loading]::after { content:attr(data-loading); position:absolute; inset:0; display:grid; place-items:center; background:rgba(238,238,238,.9); color:#6b6259; font-size:10.5px; }
+  .nopic { display:grid; place-items:center; height:100%; color:#6b6259; font-size:11px; }
   .photo { display:block; width:100%; border-radius:10px; }
   textarea, input { width:100%; font-family:inherit; font-size:13px; padding:9px; border:1px solid var(--line); border-radius:9px; margin-bottom:8px; }
   .msg { margin:auto; padding:30px; text-align:center; color:var(--muted); }
@@ -45,12 +48,13 @@
   <aside id="panel"></aside>
   <div id="stage">
     <div class="tools"><button class="chip" id="tour">▶ Walkthrough</button><button class="chip" id="walk">Walk inside</button><button class="chip" id="rotate">Auto rotate</button></div>
-    <div class="note"><span id="hint">Drag to rotate · scroll to zoom · click a space</span> · a 3D concept, not a construction document</div>
+    <div class="note"><span id="hint">Opening the 3D…</span> · a 3D concept, not a construction document</div>
   </div>
 </div>
 <script src="assets/api-client.js"></script>
 <script type="module">
-  import { createViewer, mendPictures } from './assets/floorplan-3d.js';
+  import { createViewer } from './assets/floorplan-3d.js';
+  import { timing, watchPictures } from './assets/floorplan-loading.js';
   import { areaOf } from './assets/floorplan-geometry.js';
 
   const params = new URLSearchParams(location.search);
@@ -125,6 +129,7 @@
   }
 
   async function init() {
+    const wait = timing(document.getElementById('hint'), 'Opening the 3D…', { key: 'view' });
     try {
       // ?id= is the studio's preview of a plan not yet published.
       if (params.get('id')) {
@@ -143,6 +148,8 @@
         tiles: state.data.tiles,
         textureUrl: (id) => CasaApi.floorPlans.tileImageUrl(state.token, id),
       });
+      wait.stop();
+      document.getElementById('hint').textContent = 'Drag to rotate · scroll to zoom · click a space';
       viewer.onPick((id) => (state.walking ? (state.room = id, render()) : select(id)));
       const walking = (on) => {
         state.walking = on;
@@ -162,7 +169,8 @@
         walking(false);
         if (viewer.startTour(walking)) document.getElementById('hint').textContent = 'Walking through · click the picture to stop and look around';
       });
-      mendPictures(document.getElementById('panel'), (id) => CasaApi.floorPlans.tileImageUrl(state.token, id));
+      // The link has no sign-in, so its pictures come one by one from the plan itself.
+      watchPictures(document.getElementById('panel'), async (ids) => Object.fromEntries(ids.map((id) => [id, { src: CasaApi.floorPlans.tileImageUrl(state.token, id) }])));
       render();
       let spinning = false;
       document.getElementById('rotate').addEventListener('click', (e) => {
@@ -171,6 +179,7 @@
         e.target.classList.toggle('on', spinning);
       });
     } catch (err) {
+      wait.stop(false);
       document.getElementById('wrap').innerHTML = `<p class="msg">${esc(err.message || 'This link could not be opened.')}</p>`;
     }
   }

@@ -21,6 +21,7 @@ import {
   REACH, along, arrowsOf, cornersOf, fill, floorGrid, holesOn, innerRect, inside, openingsOf, outline, rectsOf, side as sideBetween,
   sidesOf, spanOn, straightPath, walkRoute, wallNetwork,
 } from './floorplan-geometry.js';
+import { timing } from './floorplan-loading.js';
 import { createFurniture, createMaterials, dice, merged, skyTexture } from './floorplan-furniture.js';
 
 const OUTDOOR = new Set(['balcony', 'parking', 'garden']);
@@ -91,15 +92,37 @@ const POLISHED = {
     }`,
 };
 
-/** Tile pictures in a page: one that does not load tries the plan's own copy, and then says it has none. */
-export function mendPictures(host, planUrl) {
-  host.addEventListener('error', (e) => {
-    const image = e.target;
-    if (!image.dataset || !image.dataset.tilePic) return;
-    if (!image.dataset.tried) { image.dataset.tried = '1'; image.src = planUrl(image.dataset.tilePic); return; }
-    image.replaceWith(Object.assign(document.createElement('span'), { className: 'nopic', textContent: 'No picture' }));
-  }, true);
-}
+/**
+ * Sunlight hanging in the air of a room. A shaft is a slanted box in its own
+ * measure: across and up the window from -1 to 1, then metres along the sun.
+ * What the eye looks through of it is added up, thinner to the edges and the floor.
+ */
+const SHAFT = new THREE.ShaderMaterial({
+  uniforms: { measure: { value: new THREE.Matrix4() }, reach: { value: 1 }, whole: { value: 1 } },
+  // The shading pass draws everything again by `position`; that is left at zero, so there it is not.
+  vertexShader: 'attribute vec3 place; varying vec3 at; void main() { at = place; gl_Position = projectionMatrix * modelViewMatrix * vec4(place, 1.0); }',
+  fragmentShader: `
+    uniform mat4 measure; uniform float reach; uniform float whole; varying vec3 at;
+    void main() {
+      vec3 to = (measure * vec4(at, 1.0)).xyz;
+      vec3 eye = (measure * vec4(cameraPosition, 1.0)).xyz;
+      vec3 way = to - eye;
+      way += vec3(equal(way, vec3(0.0))) * 1e-5;
+      vec3 a = (vec3(-1.0, -1.0, 0.0) - eye) / way;
+      vec3 b = (vec3(1.0, 1.0, reach) - eye) / way;
+      vec3 near = min(a, b);
+      float from = clamp(max(near.x, max(near.y, near.z)), 0.0, 1.0);
+      float light = 0.0;
+      for (int i = 0; i < 16; i++) {
+        vec3 p = eye + way * mix(from, 1.0, (float(i) + 0.5) / 16.0);
+        vec2 edge = 1.0 - smoothstep(vec2(0.35), vec2(1.0), abs(p.xy));
+        light += edge.x * edge.y * clamp(1.0 - p.z / whole, 0.0, 1.0);
+      }
+      light *= distance(cameraPosition, at) * (1.0 - from) / 16.0;
+      gl_FragColor = vec4(vec3(1.0, 0.86, 0.64) * 0.45 * (1.0 - exp(-light * 1.2)), 1.0);
+    }`,
+  blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.BackSide,
+});
 
 export function createViewer(host, { layout, tiles, textureUrl, onMissing = () => {} }) {
   const { M, furniture, sky } = kit();
@@ -160,6 +183,7 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.autoRotateSpeed = 1.2;
+  controls.minDistance = 1.5;
 
   const skylight = new THREE.HemisphereLight('#eef4ff', '#b8a98c', 0.25);
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1, 0.94, 0.83, THREE.LinearSRGBColorSpace), 5);
@@ -255,6 +279,28 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
     renderer.autoClear = true;
     soft += 1;
   }
+  /** On the guided walk each frame keeps a trace of the one before, as film does; nothing else is ever blurred. */
+  const TRACE = 26;
+  let blurAt = 0;
+  function blurred() {
+    const now = performance.now();
+    const { width, height } = renderer.domElement;
+    const fresh = sum.width !== width || sum.height !== height || now - blurAt > 250;
+    if (fresh) sum.setSize(width, height);
+    composer.renderToScreen = false;
+    composer.render();
+    composer.renderToScreen = true;
+    adding.material.uniforms.picture.value = composer.readBuffer.texture;
+    adding.material.uniforms.part.value = fresh ? 1 : 1 - Math.exp((blurAt - now) / TRACE);
+    blurAt = now;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(sum);
+    adding.render(renderer);
+    renderer.setRenderTarget(null);
+    showing.material.uniforms.picture.value = sum.texture;
+    showing.render(renderer);
+    renderer.autoClear = true;
+  }
   applyGrading();
   const signs = new THREE.Scene();
   function draw() {
@@ -263,7 +309,7 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
       if (soft) renderer.shadowMap.needsUpdate = true;
       soft = 0;
       keepUp();
-      if (fine) composer.render(); else renderer.render(scene, camera);
+      if (fine && tour) blurred(); else if (fine) composer.render(); else renderer.render(scene, camera);
     } else if (fine && soft < SOFT) soften();
     else return;
     if (!signs.children.length || indoors.visible || tour) return;
@@ -276,12 +322,35 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
   const materials = new Map();
   const loader = new THREE.TextureLoader();
 
+  // How long the tile pictures are taking, in the corner of the view.
+  const wait = { count: 0, done: 0, clock: null, note: document.createElement('div') };
+  wait.note.style.cssText = 'position:absolute;left:12px;top:12px;z-index:2;padding:8px 13px;border-radius:99px;background:rgba(26,21,18,.82);color:#fff;font-size:12px;pointer-events:none';
+  const waitWords = () => `Loading tile pictures, ${wait.done} of ${wait.count} ready…`;
+  function waitFor(picture) {
+    if (!wait.clock) {
+      Object.assign(wait, { count: 0, done: 0 });
+      host.appendChild(wait.note);
+      wait.clock = timing(wait.note, '', { key: 'pictures' });
+    }
+    wait.count += 1;
+    wait.clock.say(waitWords());
+    picture.catch(() => {}).then(() => {
+      wait.done += 1;
+      if (!wait.clock) return;
+      if (wait.done < wait.count) { wait.clock.say(waitWords()); return; }
+      wait.clock.stop();
+      wait.clock = null;
+      wait.note.remove();
+    });
+  }
+
   const images = new Map();
   const imageFor = (id) => {
     if (!images.has(id)) {
       const load = (url) => new Promise((resolve, reject) => loader.load(url, (t) => resolve(t.image), undefined, reject));
       // Once more after a moment: a cold server drops the odd picture.
       images.set(id, load(textureUrl(id)).catch(() => new Promise((resolve) => setTimeout(resolve, 1500)).then(() => load(textureUrl(id) + '?again'))));
+      waitFor(images.get(id));
     }
     return images.get(id);
   };
@@ -1013,6 +1082,7 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
         const matt = rooms().filter((r) => r.floorTileId && tiles[r.floorTileId] && !isGlossy(r.floorTileId));
         for (const room of matt) fill(grid, cornersOf(room), laid, 0);
         addPolish(sheet(rectsOf(grid, laid)), indoors);
+        addShafts(plan, height);
       }
     } else if (focusRoom && !flights.get(focusRoom.id)?.depth && isGlossy(focusRoom.floorTileId)) {
       addPolish(new THREE.ShapeGeometry(shapeOf(cornersOf(focusRoom))), model);
@@ -1025,6 +1095,52 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
     if (treesFor !== floorIndex && grid) plantTrees([grid.x0, grid.z0, grid.x0 + grid.nx * grid.cell, grid.z0 + grid.nz * grid.cell]);
     treesFor = floorIndex;
     goInside(mode === 'walk');
+  }
+
+  /** Light shafts: the sun coming in through every window it reaches, down to the floor. */
+  function addShafts({ openings, grid }, height) {
+    const at = (x, z) => Math.floor((z - grid.z0) / grid.cell) * grid.nx + Math.floor((x - grid.x0) / grid.cell);
+    const sunward = SUN_FROM.clone().normalize().negate();
+    const top = Math.min(DOOR_HEIGHT, height - 0.2);
+    for (const o of openings) {
+      if (o.kind !== 'window') continue;
+      const s = sideBetween(o.from, o.to);
+      const mid = [(o.from[0] + o.to[0]) / 2, (o.from[1] + o.to[1]) / 2];
+      const near = [mid[0] + sunward.x * 0.5, mid[1] + sunward.z * 0.5];
+      const behind = [mid[0] - sunward.x * 0.7, mid[1] - sunward.z * 0.7];
+      // Only from outdoors in, and not where the sun only grazes the glass.
+      if (!grid.indoors[at(...near)] || grid.indoors[at(...behind)] || Math.abs(sunward.x * -s.dir[1] + sunward.z * s.dir[0]) < 0.15) continue;
+      const sill = s.length > 1.8 ? 0.2 : 0.9;
+      // As far as the floor, or the first wall in its way.
+      let reach = top / -sunward.y;
+      for (let t = 0.6; t < reach; t += 0.1) if (grid.wall[at(mid[0] + sunward.x * t, mid[1] + sunward.z * t)]) reach = t;
+      const [half, tall] = [s.length / 2, (top - sill) / 2];
+      const centre = new THREE.Vector3(mid[0], sill + tall, mid[1]);
+      const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+        const start = centre.clone().add(new THREE.Vector3(s.dir[0] * half * u, tall * v, s.dir[1] * half * u));
+        // A little above the floor, or the floor would hide it.
+        return [start, start.clone().addScaledVector(sunward, Math.min(reach, (start.y - 0.02) / -sunward.y))];
+      });
+      const corners = [...ring.map((r) => r[0]), ...ring.map((r) => r[1])];
+      const faces = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7];
+      for (let i = 0; i < 4; i += 1) { const j = (i + 1) % 4; faces.push(i, j, j + 4, i, j + 4, i + 4); }
+      // Seen from within as well, so its far sides are the ones drawn: they must face outwards.
+      const normal = new THREE.Vector3(s.dir[0], 0, s.dir[1]).cross(new THREE.Vector3(0, 1, 0));
+      if (normal.dot(sunward) < 0) for (let i = 0; i < faces.length; i += 3) [faces[i + 1], faces[i + 2]] = [faces[i + 2], faces[i + 1]];
+      const geometry = new THREE.BufferGeometry().setIndex(faces);
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(24), 3));
+      geometry.setAttribute('place', new THREE.Float32BufferAttribute(corners.flatMap((c) => c.toArray()), 3));
+      const measure = new THREE.Matrix4().makeBasis(new THREE.Vector3(s.dir[0] * half, 0, s.dir[1] * half), new THREE.Vector3(0, tall, 0), sunward).setPosition(centre).invert();
+      const shaft = new THREE.Mesh(geometry, SHAFT);
+      shaft.frustumCulled = false;
+      shaft.onBeforeRender = () => {
+        Object.assign(SHAFT.uniforms.measure, { value: measure });
+        SHAFT.uniforms.reach.value = reach;
+        SHAFT.uniforms.whole.value = top / -sunward.y;
+        SHAFT.uniformsNeedUpdate = true;
+      };
+      indoors.add(shaft);
+    }
   }
 
   function addPolish(geometry, parent) {
@@ -1077,6 +1193,7 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: span * 5 + 30 });
     sun.shadow.camera.updateProjectionMatrix();
     redrawShadows();
+    controls.maxDistance = fitting * 5;
 
     if (!animate) {
       camera.position.copy(position);
@@ -1246,11 +1363,12 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
     }
     controls.update();
     // Seen from high up the walls stand whole; lower down, the one in the way drops.
+    const tilted = controls.getPolarAngle() > 0.35;
     const low = camera.position.y - controls.target.y < camera.position.distanceTo(controls.target) * 0.56;
     for (const wall of walls) {
       toCamera.subVectors(camera.position, wall.userData.middle);
       const inTheWay = toCamera.dot(wall.userData.outward) > 0;
-      const height = mode === 'top' ? 0.12 : inTheWay && focusId ? 0.08 : inTheWay && low ? 0.25 : 1;
+      const height = mode === 'top' && !tilted ? 0.12 : inTheWay && focusId ? 0.08 : inTheWay && low ? 0.25 : 1;
       if (Math.abs(height - wall.scale.y) < 0.002) continue;
       wall.scale.y += (height - wall.scale.y) * 0.18;
       redrawShadows();
@@ -1306,8 +1424,8 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
   function setMode(next) {
     mode = next;
     controls.enabled = mode !== 'walk';
-    // Straight down for the plan: drag turns it, a full 360 degrees.
-    controls.maxPolarAngle = mode === 'top' ? 0.001 : Math.PI / 2 - 0.12;
+    // Turned any way round and tilted down to eye level, but never under the ground.
+    controls.maxPolarAngle = Math.PI / 2 - 0.12;
     controls.minPolarAngle = 0;
     camera.fov = mode === 'walk' ? WALK_FOV : ABOVE_FOV;
     stale = true;
@@ -1352,6 +1470,13 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
       return !!tour;
     },
     setAutoRotate(on) { controls.autoRotate = on; },
+    /** Closer (below 1) or further away (above 1). */
+    zoom(by) {
+      const from = camera.position.clone();
+      const away = from.clone().sub(controls.target);
+      away.setLength(Math.min(controls.maxDistance, Math.max(controls.minDistance, away.length() * by)));
+      flight = { start: performance.now() - 500, from, to: controls.target.clone().add(away), targetFrom: controls.target.clone(), targetTo: controls.target.clone() };
+    },
     onPick(fn) { picked = fn; },
     /** Any subset of { exposure, contrast, saturation, brightness }; unset ones keep their current value. */
     setColorGrading(next = {}) {
@@ -1398,6 +1523,6 @@ export function createViewer(host, { layout, tiles, textureUrl, onMissing = () =
       frame(false);
       return data;
     },
-    dispose() { renderer.setAnimationLoop(null); observer.disconnect(); composer.dispose(); sum.dispose(); for (const quad of [adding, showing]) { quad.material.dispose(); quad.dispose(); } shade.dispose(); pmrem.dispose(); renderer.dispose(); renderer.domElement.remove(); },
+    dispose() { renderer.setAnimationLoop(null); if (wait.clock) wait.clock.stop(false); wait.clock = null; wait.note.remove(); observer.disconnect(); composer.dispose(); sum.dispose(); for (const quad of [adding, showing]) { quad.material.dispose(); quad.dispose(); } shade.dispose(); pmrem.dispose(); renderer.dispose(); renderer.domElement.remove(); },
   };
 }
