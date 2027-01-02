@@ -114,6 +114,26 @@ export interface PlanLine {
   flip?: boolean;
 }
 
+export const ITEM_TYPES = [
+  'slider_cassette', 'book_cassette', 'low_cassette', 'sofa', 'chair', 'table', 'desk', 'counter', 'shelf', 'plant',
+  'basin', 'wc', 'bed', 'wardrobe', 'kitchen', 'car',
+] as const;
+export type ItemType = (typeof ITEM_TYPES)[number];
+export const FRONTS = ['N', 'E', 'S', 'W'] as const;
+
+/** A piece of furniture or a fitting the drawing shows. */
+export interface PlanItem {
+  id: string;
+  type: ItemType;
+  /** The side it is used from, away from the wall behind it; N is up on the drawing. */
+  front: (typeof FRONTS)[number];
+  x: number;
+  y: number;
+  w: number;
+  d: number;
+  box: Box;
+}
+
 /** Text on the drawing, with an arrow to `to` when it has one. */
 export interface PlanNote {
   id: string;
@@ -165,6 +185,9 @@ export interface Floor {
   scaleSet: boolean;
   lines: PlanLine[];
   notes: PlanNote[];
+  items: PlanItem[];
+  /** What the AI says it guessed or could not read. */
+  unsure: string[];
 }
 
 export interface Layout {
@@ -193,28 +216,67 @@ export const TYPE_COLOURS: Record<RoomType, string> = {
 const OPTIONS_PER_SURFACE = 4;
 
 const READ_PLAN = `
-You are reading an architect's or interior designer's FLOOR PLAN drawing(s), residential or commercial. Mark up every space so a studio can check it and a 3D model can be built.
+You are an architectural drawing reader. You receive FLOOR PLAN drawing(s), residential or commercial. Your only job is to transcribe them into JSON that a studio checks and a 3D builder uses. Never describe the design and never invent anything that is not drawn.
 
 Return ONLY JSON:
-{"floors":[{"page":0,"name":"Ground Floor","wallHeight":2.8,"wallThickness":0.15,"ffl":0,"entranceQuestion":"",
+{"floors":[{"page":0,"name":"Ground Floor","scale":{"from":[92,40],"to":[951,40],"metres":14.71},
+"lines":[{"kind":"wall","from":[100,80],"to":[260,80]},{"kind":"door","from":[260,80],"to":[330,80],"opens":"S","entrance":true},{"kind":"window","from":[330,80],"to":[480,80]}],
+"rooms":[{"name":"Master Bedroom","type":"bedroom","box":[100,80,420,360],"w":3.6,"d":4.2,"dimensionSource":"written","question":""},
+{"name":"Stairs","type":"staircase","box":[500,600,800,760],"w":2.1,"d":3.6,"dimensionSource":"estimated","question":"","stairs":{"flow":"up","path":[[640,790],[640,520],[720,520],[720,790]]}}],
+"items":[{"type":"bed","box":[110,150,260,290],"front":"S"}],
 "columns":[{"shape":"square","box":[60,40,90,70],"w":0.3,"d":0.3}],
-"rooms":[{"name":"Master Bedroom","type":"bedroom","box":[100,80,420,360],"w":3.6,"d":4.2,"dimensionSource":"written",
-"question":"","doors":[{"wall":"south","at":0.5,"width":0.9,"entrance":false}],"windows":[{"wall":"north","at":0.5,"width":1.5}]}]}]}
+"wallHeight":2.8,"wallThickness":0.15,"ffl":0,"entranceQuestion":"","unsure":[]}]}
 
-Rules:
+COORDINATES
+- Everything is 0..1000 of the FULL image: x left to right by the image's width, y top to bottom by its height.
+- Points ("from", "to", "path") are [x, y]. A "box" is [ymin, xmin, ymax, xmax].
+- Up on the drawing is N, right is E, down is S, left is W.
 - "page" is the index of the attached file the floor is drawn on, starting at 0. One entry per floor shown.
-- "box" is [ymin, xmin, ymax, xmax] of the space or object on that drawing, each 0..1000 of the whole image. Follow the inner face of walls exactly.
-- "type" is one of: ${ROOM_TYPES.join(', ')}. A washroom or toilet is "bathroom"; veranda, terrace or sit-out "balcony"; a porch or car space "parking"; a wash-basin counter area "vanity"; fixed furniture, counters and panels (for example ceiling cassette panels) "furniture".
-- w and d are the space's left-right and top-bottom size in METRES, from the written dimensions (convert feet/inches, mm, cm); estimate if none are written. Set "dimensionSource" to "written" when you read an actual printed dimension for that space, or "estimated" when you worked it out from the drawing's scale or proportions instead. Never mark an estimate as "written".
-- If you cannot tell what a space or a drawn shape is, still include it with type "other" and put a short question for the studio in "question". Never guess silently and never invent a space that is not drawn.
-- "north" is the top wall on the drawing. "at" is the centre of an opening along the wall, 0 (left or top end) to 1.
 
-COLUMNS: list every structural column as its own entry in "columns" (not inside a room), each with "shape" ("square", "rect" or "circular"), its "box" on the drawing, and its real size in metres ("w"/"d"; for "circular" both are the diameter). Use the column's drawn shape, hatching and dimensions, never a red marking or a furniture symbol alone, to decide it is a column. Do not include beams: only mark what is actually drawn as a column on a floor plan.
+STEP 1 - SCALE
+Pick the LONGEST dimension line whose text you can read with certainty. Give the two points it runs between and its length in METRES (48'-3" is 14.71; convert feet, inches, mm, cm). If no dimension is readable, leave "scale" out.
 
-MAIN ENTRANCE: across the WHOLE floor, at most one door anywhere may have "entrance":true -- the building's primary, publicly-used entry, judged by which exterior door connects to the main approach, reception, lobby or entry circulation. An exterior door to a service yard, balcony or back alley is not automatically the entrance. If you can tell the door's swing, also set "swing" ("in" opens into the room, "out" opens away from it) and "hand" ("left" or "right", the side the hinge is on, facing the door from outside). If you cannot confidently single out the main entrance, leave every door's "entrance" unset (or false) and instead put one short question in the floor's "entranceQuestion"; never mark more than one door as the entrance and never guess the swing or hand if the drawing does not show it.
+STEP 2 - WALLS, DOORS, WINDOWS ("lines")
+- One segment per straight piece, along the CENTRE LINE of the wall. Walls are horizontal or vertical unless clearly slanted.
+- Split a wall wherever a door or window interrupts it. A door or window is its own segment filling exactly that gap. Never draw a wall underneath it.
+- door = a gap with a swing arc, or a label starting with D. window = a thin double or triple line inside a wall, or a label starting with W. An opening with no door leaf and no arc is simply left without a segment.
+- Segments that meet must share exactly the same end coordinates.
+- The outer boundary must be a closed loop of wall, door and window segments.
+- Dimension lines, leader lines, hatching, furniture outlines, stair treads and the title block are NOT walls.
+- DOOR SWING: look at the quarter-circle arc. The HINGE is the jamb where the straight leaf line meets the wall (the centre of the arc); the other jamb is where the arc ends. Put the hinge at "from" and the other jamb at "to". "opens" is the side of the wall the leaf and arc are drawn on (N, E, S or W). A door with two leaves is one segment across both. If no arc is drawn, leave "opens" out.
+- MAIN ENTRANCE: on the whole floor at most one door may have "entrance":true: the building's primary, publicly used way in, judged by which exterior door connects to the main approach, reception, lobby or entry circulation. A door to a service yard, balcony or back alley is not automatically it. If you cannot tell, mark none and put one short question in "entranceQuestion".
 
-LEVELS: "wallHeight" and "wallThickness" are metres, only when the drawing actually states them (a section, a note, or a dimensioned wall) -- omit them otherwise and the studio's own defaults will be used. "ffl" is the floor's finished-floor level in metres relative to the ground floor, only when marked (for example "FFL +3.00"); omit it for an ordinary floor with no stated level.
-- If the drawing is not a floor plan, return {"floors":[]}.
+STEP 3 - ROOMS
+- Every named room or zone, and every other enclosed space. The box follows the inner face of its walls exactly.
+- "type" is one of: ${ROOM_TYPES.filter((t) => t !== 'furniture').join(', ')}. A washroom or toilet is "bathroom"; veranda, terrace or sit-out "balcony"; a porch or car space "parking"; a wash-basin counter area "vanity"; a shop or display hall "living".
+- w and d are its left-right and top-bottom size in METRES, from the written dimensions; estimate if none are written. "dimensionSource" is "written" only when you read a printed dimension for that space, otherwise "estimated". Never mark an estimate as "written".
+- If you cannot tell what a space is, include it with type "other" and a short question for the studio in "question". Never guess silently.
+
+STEP 4 - STAIRS
+Every staircase is a room of type "staircase" whose box covers all its flights and landings, with "stairs":
+- "path" is the walking line: where a person standing on THIS floor steps onto the first tread, then along the middle of each flight, a point at every turn or landing, to the last tread drawn. Follow the arrow on the drawing from its tail to its head. A straight flight has 2 points, an L 3, a U (dog-leg) 4.
+- "flow" is "up" if that walk climbs (label UP, or tread numbers rising along the arrow) and "down" if it descends (label DN, DOWN).
+- Check the direction against the label, the arrowhead, the tread numbers and the break line. An arrow labelled UP starts at the lowest tread; an arrow labelled DN starts at this floor's level and leads below it.
+- If one stairwell shows both an UP and a DN flight, list two staircase rooms, one per flight.
+- If nothing drawn tells the direction, leave "stairs" out and ask in "question" whether the stairs go up or down from this floor.
+
+STEP 5 - ITEMS
+Every drawn piece of furniture or fitting, with its box and the side its "front" faces (N, E, S or W): the side a person uses it from, away from the wall behind it.
+- Types: ${ITEM_TYPES.join(', ')}.
+- slider_cassette: a display cabinet whose panels slide out. book_cassette: tall display panels turned like pages. low_cassette: a low display table of samples.
+- Use the text label next to an object to choose its type. List repeated objects one by one. If an object fits no type, use "counter" and mention it in "unsure".
+- Stairs, lifts and columns are not items: stairs and lifts are rooms, columns go in "columns".
+
+STEP 6 - COLUMNS AND LEVELS
+- "columns": every structural column, with its "shape" ("square", "rect" or "circular"), box, and real size in metres (for "circular" w and d are both the diameter). Judge by the drawn shape, hatching and dimensions, never by a red marking or a furniture symbol alone. Do not include beams.
+- "wallHeight" and "wallThickness" are metres, only when the drawing states them. "ffl" is the floor's finished level in metres relative to the ground floor, only when marked (for example "FFL +3.00"). Leave them out otherwise.
+
+HONESTY
+List in "unsure" everything you guessed or could not read, in plain words with its location, at most 8 short entries. A short honest list is better than a confident wrong answer.
+
+CHECK BEFORE ANSWERING
+(a) the outer loop is closed, (b) no wall runs across a door, (c) every labelled door and window is present, (d) every door's "from" is its hinge, (e) every staircase's path runs the way its arrow does, (f) no item overlaps a wall, (g) the number of items matches the drawing.
+If the drawing is not a floor plan, return {"floors":[]}.
 `.trim();
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -352,6 +414,24 @@ function parseLines(value: unknown): PlanLine[] {
     }));
 }
 
+function parseItems(value: unknown, scale: number | null, aspect: number): PlanItem[] {
+  if (!Array.isArray(value) || !scale) return [];
+  return (value as PlanItem[]).slice(0, 300).flatMap((item, i) => {
+    const marked = box(item?.box);
+    if (!marked) return [];
+    return [{
+      id: safeId(item.id, `i${i + 1}`),
+      type: ITEM_TYPES.includes(item.type) ? item.type : 'counter',
+      front: FRONTS.includes(item.front) ? item.front : 'S',
+      x: num(marked.x * scale, 0, 0, 500),
+      y: num((marked.y / aspect) * scale, 0, 0, 500),
+      w: num(marked.w * scale, 0.5, 0.1, 100),
+      d: num((marked.h / aspect) * scale, 0.5, 0.1, 100),
+      box: marked,
+    }];
+  });
+}
+
 function parseNotes(value: unknown): PlanNote[] {
   if (!Array.isArray(value)) return [];
   return (value as PlanNote[])
@@ -462,6 +542,8 @@ export function normaliseLayout(raw: unknown, origin: 'ai' | 'user' = 'ai'): Lay
         scaleSet: floor?.scaleSet !== false,
         lines,
         notes: parseNotes(floor?.notes),
+        items: parseItems(floor?.items, scale, aspect),
+        unsure: (Array.isArray(floor?.unsure) ? floor.unsure : []).map((u) => String(u ?? '').trim().slice(0, 200)).filter(Boolean).slice(0, 8),
       };
     }),
   };
@@ -484,9 +566,14 @@ export function blankLayout(files: PlanFile[]): Layout {
   });
 }
 
-interface ReadRoom { box?: number[]; w?: number; d?: number; [key: string]: unknown }
+interface ReadRoom { box?: number[]; w?: number; d?: number; dimensionSource?: string; stairs?: unknown; [key: string]: unknown }
 interface ReadColumn { box?: number[]; w?: number; d?: number; [key: string]: unknown }
+interface ReadLine { kind?: string; from?: number[]; to?: number[]; opens?: string; entrance?: boolean }
 interface ReadFloor {
+  scale?: { from?: number[]; to?: number[]; metres?: number };
+  lines?: ReadLine[];
+  items?: { box?: number[]; [key: string]: unknown }[];
+  unsure?: string[];
   page?: number;
   name?: string;
   rooms?: ReadRoom[];
@@ -506,20 +593,56 @@ function readBox(raw: number[] | undefined): Box | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 
-const OPENING_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    wall: { type: 'STRING', enum: [...SIDES] },
-    at: { type: 'NUMBER' },
-    width: { type: 'NUMBER' },
-    entrance: { type: 'BOOLEAN' },
-    swing: { type: 'STRING', enum: ['in', 'out'] },
-    hand: { type: 'STRING', enum: ['left', 'right'] },
-  },
-  required: ['wall', 'at', 'width'],
-};
+const isPoint = (p: unknown): p is number[] => Array.isArray(p) && p.length === 2 && p.every((n) => Number.isFinite(Number(n)));
+
+/**
+ * The model's segments as drawn lines. A line's hinge is its first end, and
+ * it swings to the right of the way it runs unless flipped.
+ */
+function readLines(raw: ReadLine[] | undefined): Partial<PlanLine>[] {
+  return (Array.isArray(raw) ? raw : []).flatMap((line) => {
+    if (!isPoint(line?.from) || !isPoint(line.to)) return [];
+    const [x1, y1] = line.from.map((n) => Number(n) / 1000);
+    let [x2, y2] = line.to.map((n) => Number(n) / 1000);
+    // A hair off straight is the reading, not the building.
+    if (Math.abs(x2 - x1) < 0.006) x2 = x1;
+    else if (Math.abs(y2 - y1) < 0.006) y2 = y1;
+    const opens = ({ N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] } as Record<string, number[]>)[line.opens ?? ''];
+    const flip = !!opens && -(y2 - y1) * opens[0] + (x2 - x1) * opens[1] < 0;
+    return [{ kind: line.kind as PlanLine['kind'], x1, y1, x2, y2, flip, entrance: line.entrance === true }];
+  });
+}
+
+/** Do the drawn walls go round the building, so the rooms need none of their own? */
+function enclose(lines: Partial<PlanLine>[], rooms: { box: Box | null }[]): boolean {
+  const walls = lines.filter((l) => l.kind === 'wall');
+  const boxes = rooms.flatMap((r) => (r.box ? [r.box] : []));
+  if (walls.length < 4 || !boxes.length) return false;
+  const reach = (from: number[], to: number[]) => Math.max(...to) - Math.min(...from);
+  return reach(walls.flatMap((l) => [l.x1!, l.x2!]), walls.flatMap((l) => [l.x1!, l.x2!])) > 0.7 * reach(boxes.map((b) => b.x), boxes.map((b) => b.x + b.w))
+    && reach(walls.flatMap((l) => [l.y1!, l.y2!]), walls.flatMap((l) => [l.y1!, l.y2!])) > 0.7 * reach(boxes.map((b) => b.y), boxes.map((b) => b.y + b.h));
+}
+
+/** Metres across the drawing, from one dimension line written on it. */
+function readScale(raw: ReadFloor['scale'], aspect: number): number | null {
+  if (!isPoint(raw?.from) || !isPoint(raw?.to)) return null;
+  const across = Math.hypot(raw!.to![0] - raw!.from![0], (raw!.to![1] - raw!.from![1]) / aspect) / 1000;
+  const scale = Number(raw!.metres) / across;
+  return across > 0.02 && scale > 0.5 && scale < 500 ? scale : null;
+}
+
+/** The walking line, from points on the drawing to shares of the staircase's own box. */
+function readStairs(raw: unknown, at: Box | null): unknown {
+  const stairs = raw as { flow?: string; path?: unknown[] } | undefined;
+  if (!at || !Array.isArray(stairs?.path) || !['up', 'down'].includes(stairs!.flow ?? '')) return undefined;
+  return {
+    flow: stairs!.flow,
+    path: stairs!.path!.filter(isPoint).map(([x, y]) => [(x / 1000 - at.x) / at.w, (y / 1000 - at.y) / at.h]),
+  };
+}
 
 const BOX_SCHEMA = { type: 'ARRAY', items: { type: 'INTEGER' } };
+const POINT_SCHEMA = BOX_SCHEMA;
 
 /** READ_PLAN's JSON, as the schema Gemini has to generate against. */
 const PLAN_SCHEMA = {
@@ -536,6 +659,38 @@ const PLAN_SCHEMA = {
           wallThickness: { type: 'NUMBER' },
           ffl: { type: 'NUMBER' },
           entranceQuestion: { type: 'STRING' },
+          unsure: { type: 'ARRAY', items: { type: 'STRING' } },
+          scale: {
+            type: 'OBJECT',
+            properties: { from: POINT_SCHEMA, to: POINT_SCHEMA, metres: { type: 'NUMBER' } },
+            required: ['from', 'to', 'metres'],
+          },
+          lines: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                kind: { type: 'STRING', enum: ['wall', 'door', 'window'] },
+                from: POINT_SCHEMA,
+                to: POINT_SCHEMA,
+                opens: { type: 'STRING', enum: [...FRONTS] },
+                entrance: { type: 'BOOLEAN' },
+              },
+              required: ['kind', 'from', 'to'],
+            },
+          },
+          items: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                type: { type: 'STRING', enum: [...ITEM_TYPES] },
+                box: BOX_SCHEMA,
+                front: { type: 'STRING', enum: [...FRONTS] },
+              },
+              required: ['type', 'box', 'front'],
+            },
+          },
           columns: {
             type: 'ARRAY',
             items: {
@@ -555,20 +710,23 @@ const PLAN_SCHEMA = {
               type: 'OBJECT',
               properties: {
                 name: { type: 'STRING' },
-                type: { type: 'STRING', enum: [...ROOM_TYPES] },
+                type: { type: 'STRING', enum: ROOM_TYPES.filter((t) => t !== 'furniture') },
                 box: BOX_SCHEMA,
                 w: { type: 'NUMBER' },
                 d: { type: 'NUMBER' },
                 dimensionSource: { type: 'STRING', enum: ['written', 'estimated'] },
                 question: { type: 'STRING' },
-                doors: { type: 'ARRAY', items: OPENING_SCHEMA },
-                windows: { type: 'ARRAY', items: OPENING_SCHEMA },
+                stairs: {
+                  type: 'OBJECT',
+                  properties: { flow: { type: 'STRING', enum: ['up', 'down'] }, path: { type: 'ARRAY', items: POINT_SCHEMA } },
+                  required: ['flow', 'path'],
+                },
               },
-              required: ['name', 'type', 'box', 'w', 'd', 'dimensionSource', 'doors', 'windows'],
+              required: ['name', 'type', 'box', 'w', 'd', 'dimensionSource'],
             },
           },
         },
-        required: ['page', 'name', 'columns', 'rooms'],
+        required: ['page', 'name', 'lines', 'rooms', 'items', 'columns', 'unsure'],
       },
     },
   },
@@ -577,14 +735,14 @@ const PLAN_SCHEMA = {
 
 interface PlanReading { floors?: ReadFloor[] }
 
-/** Broken JSON mended, or null if mending would lose any space or column. */
+/** Broken JSON mended, or null if mending would lose any space, column or item. */
 export function repairReading(answer: string): PlanReading | null {
   try {
     const mended = JSON.parse(jsonrepair(answer));
     // Text after the JSON comes back as a list with the JSON first.
     const reading = (Array.isArray(mended) ? mended[0] : mended) as PlanReading;
     const kept = (reading.floors ?? []).reduce((n, f) => n
-      + [...(f.rooms ?? []), ...(f.columns ?? [])].filter((item) => Array.isArray(item?.box)).length, 0);
+      + [...(f.rooms ?? []), ...(f.columns ?? []), ...(f.items ?? [])].filter((item) => Array.isArray(item?.box)).length, 0);
     return kept > 0 && kept === (answer.match(/"box"\s*:/g) ?? []).length ? reading : null;
   } catch {
     return null;
@@ -646,14 +804,30 @@ export async function analysePlan(files: PlanFile[], userId?: string, detail?: s
   const floors = (raw.floors ?? []).map((floor) => {
     const page = Math.min(files.length - 1, Math.max(0, Number(floor.page) || 0));
     const aspect = (files[page]?.width || 1) / (files[page]?.height || 1);
-    const rooms = (floor.rooms ?? []).map((room) => ({ ...room, box: readBox(room.box) }));
-    // One scale for the whole drawing, from every room's stated size.
-    const scales = rooms.flatMap((r) => (r.box ? [Number(r.w) / r.box.w, (Number(r.d) / r.box.h) * aspect] : []))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    const scale = scales.length ? round(median(scales)) : null;
+    const lines = readLines(floor.lines);
+    const read = (floor.rooms ?? []).map((room) => ({ ...room, stairs: room.stairs, dimensionSource: room.dimensionSource, box: readBox(room.box) }));
+    const closed = enclose(lines, read);
+    const rooms = read.map((room) => ({
+      ...room,
+      // The walls as drawn stand for themselves; a room adds its own only when they were not read.
+      ...(closed ? { walls: false } : {}),
+      stairs: readStairs(room.stairs, room.box),
+    }));
+    // One scale for the whole drawing: its longest written dimension, unless the rooms' written sizes disagree.
+    const sizes = (from: ReadRoom[]) => from.flatMap((r) => {
+      const at = r.box as unknown as Box | null;
+      return at ? [Number(r.w) / at.w, (Number(r.d) / at.h) * aspect] : [];
+    }).filter((n) => Number.isFinite(n) && n > 0);
+    const written = sizes(rooms.filter((r) => r.dimensionSource === 'written') as unknown as ReadRoom[]);
+    const all = sizes(rooms as unknown as ReadRoom[]);
+    const measured = readScale(floor.scale, aspect);
+    const byRooms = written.length >= 4 ? median(written) : 0;
+    const agreed = measured && (!byRooms || Math.abs(measured / byRooms - 1) < 0.25);
+    const scale = agreed ? round(measured) : all.length ? round(byRooms || median(all)) : measured && round(measured);
     const columns = (floor.columns ?? []).map((column) => ({ ...column, box: readBox(column.box) }));
+    const items = (floor.items ?? []).map((item) => ({ ...item, box: readBox(item.box) }));
     return {
-      name: floor.name, page, aspect, scale, rooms, columns,
+      name: floor.name, page, aspect, scale, rooms, columns, lines, items, unsure: floor.unsure,
       wallHeight: floor.wallHeight, wallThickness: floor.wallThickness, ffl: floor.ffl,
       entranceQuestion: floor.entranceQuestion,
     };

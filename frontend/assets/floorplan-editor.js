@@ -24,11 +24,15 @@ const TOOLS = [
   ['window', 'Window', 'Click a wall to put a window there, or drag its exact width.'],
   ['stairs', 'Stairs', 'Drag a block over the stairs, then choose up or down on the right.'],
   ['column', 'Column', 'Drag over a column.'],
+  ['item', 'Furniture', 'Drag over a piece of furniture, then choose what it is and which way it faces.'],
   ['dim', 'Dimension', 'Drag from end to end to measure. Type the length written on the plan to set the scale.'],
 ];
-const BLOCKS = ['rect', 'square', 'circle', 'stairs', 'column'];
+const BLOCKS = ['rect', 'square', 'circle', 'stairs', 'column', 'item'];
 const LINE_TOOLS = ['wall', 'gap', 'door', 'entrance', 'window', 'dim'];
 const INK = { wall: '#2b2622', gap: '#ffffff', door: '#a8552a', entrance: '#8e2fc4', window: '#1f86c9', dim: '#1d4fd7' };
+const ITEMS = [['slider_cassette', 'Sliding cassette'], ['book_cassette', 'Book cassette'], ['low_cassette', 'Low cassette'], ['sofa', 'Sofa'], ['chair', 'Chair'], ['table', 'Table'], ['desk', 'Desk'], ['counter', 'Counter'], ['shelf', 'Shelf'], ['plant', 'Plant'], ['basin', 'Wash basin'], ['wc', 'WC'], ['bed', 'Bed'], ['wardrobe', 'Wardrobe'], ['kitchen', 'Kitchen counter'], ['car', 'Car']];
+/** Which way a piece faces, as a point on the edge of its box. */
+const FRONTS = { N: [0.5, 0], E: [1, 0.5], S: [0.5, 1], W: [0, 0.5] };
 const NAMES = { wall: 'Wall', gap: 'No wall here', door: 'Door', window: 'Window', dim: 'Dimension' };
 const USUAL = { door: 0.9, entrance: 1.2, window: 1.5 };
 /** What a name says the space is, when the studio has not chosen a kind. */
@@ -79,7 +83,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   let k = 1;
   let typing = null;
 
-  for (const list of ['lines', 'notes', 'columns']) floor()[list] = floor()[list] || [];
+  for (const list of ['lines', 'notes', 'columns', 'items']) floor()[list] = floor()[list] || [];
   if (!floor().scale) {
     floor().scale = 15;
     floor().scaleSet = false;
@@ -234,7 +238,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
 
   // ---- selection ----
 
-  const LISTS = { room: 'rooms', line: 'lines', note: 'notes', column: 'columns' };
+  const LISTS = { room: 'rooms', line: 'lines', note: 'notes', column: 'columns', item: 'items' };
   const selected = () => sel && floor()[LISTS[sel.kind]].find((item) => item.id === sel.id);
   function select(next) {
     sel = next;
@@ -351,6 +355,15 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       if (c.shape === 'circular') add('ellipse', { cx: box[0] + box[2] / 2, cy: box[1] + box[3] / 2, rx: box[2] / 2, ry: box[3] / 2, ...look }, g);
       else add('rect', { x: box[0], y: box[1], width: box[2], height: box[3], ...look }, g);
     }
+    for (const piece of f.items) {
+      const on = sel && sel.kind === 'item' && sel.id === piece.id;
+      const g = add('g', { 'data-piece': piece.id, class: 'ed-item' + (on ? ' on' : '') });
+      const { x, y, w, h } = piece.box;
+      add('rect', { x: X(x), y: Y(y), width: X(w), height: Y(h), rx: 2 * k, fill: '#c08a4a', 'fill-opacity': 0.4, stroke: '#7a5236', 'stroke-width': (on ? 3 : 1.5) * k }, g);
+      // A dot on the side it is used from.
+      const [fx, fy] = FRONTS[piece.front];
+      add('circle', { cx: X(x + fx * w), cy: Y(y + fy * h), r: 3.2 * k, fill: '#7a5236' }, g);
+    }
     const order = { wall: 0, gap: 1, window: 2, door: 3, dim: 4 };
     [...f.lines, ...readOpenings()].sort((a, b) => order[a.kind] - order[b.kind]).forEach(drawLine);
     for (const note of f.notes) {
@@ -412,6 +425,12 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       measure(column);
       floor().columns.push(column);
       return { kind: 'column', id: column.id };
+    }
+    if (tool === 'item') {
+      const piece = { id: newId('i'), type: 'counter', front: 'S', box };
+      measure(piece);
+      floor().items.push(piece);
+      return { kind: 'item', id: piece.id };
     }
     const room = tool === 'stairs' ? newRoom('staircase', 'Stairs') : newRoom('other', 'New block');
     room.box = box;
@@ -602,8 +621,8 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
         const start = { ...item };
         move = (to) => { [item.x, item.y] = share([X(start.x) + to[0] - from[0], Y(start.y) + to[1] - from[1]]); };
       } else {
-        const kind = g.dataset.column ? 'column' : 'room';
-        item = floor()[LISTS[kind]].find((r) => r.id === (g.dataset.column || g.dataset.room));
+        const kind = g.dataset.column ? 'column' : g.dataset.piece ? 'item' : 'room';
+        item = floor()[LISTS[kind]].find((r) => r.id === (g.dataset.column || g.dataset.piece || g.dataset.room));
         select({ kind, id: item.id });
         const box = { ...item.box };
         move = (to) => {
@@ -673,12 +692,20 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
       '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete column</button></div>';
   }
 
+  function itemPanel(piece) {
+    return field('What is it', '<select data-edit="piece">' + ITEMS.map(([id, label]) => '<option value="' + id + '"' + (id === piece.type ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>') +
+      '<p class="picked">' + esc(showLength(piece.w, ui.unit) + ' × ' + showLength(piece.d, ui.unit)) + '</p>' +
+      '<p class="mono q">ITS FRONT FACES</p>' + chips('front', [['N', '↑'], ['E', '→'], ['S', '↓'], ['W', '←']], piece.front) +
+      '<div class="row-actions"><button type="button" class="chip" data-do="remove">Delete furniture</button></div>';
+  }
+
   function panel(write) {
     const f = floor();
     const item = selected();
-    const body = item && { room: roomPanel, line: linePanel, note: notePanel, column: columnPanel }[sel.kind](item);
+    const body = item && { room: roomPanel, line: linePanel, note: notePanel, column: columnPanel, item: itemPanel }[sel.kind](item);
     $('side').innerHTML = (f.scaleSet === false ? '<p class="ask"><b>Set the scale first.</b> Choose Dimension, drag along any length written on the plan, and type it. Sizes are a guess until then.</p>' : '') +
       (f.entranceQuestion ? '<p class="ask"><b>AI asks:</b> ' + esc(f.entranceQuestion) + '</p>' : '') +
+      (!body && f.unsure && f.unsure.length ? '<p class="ask"><b>AI is not sure about:</b><br>' + f.unsure.map(esc).join('<br>') + '</p>' : '') +
       (body ? '<div class="edit">' + body + '</div>' : field('Name of this floor', '<input data-edit="floorName" maxlength="80" value="' + esc(f.name) + '">')) +
       '<div class="legend-list">' + f.rooms.slice().sort((a, b) => (b.question ? 1 : 0) - (a.question ? 1 : 0))
         .map((r) => '<button type="button" class="legend ' + (sel && r.id === sel.id ? 'on' : '') + '" data-pick="' + esc(r.id) + '"><i style="background:' + r.color + '"></i>' + (r.question ? '? ' : '') + esc(r.name) + '<small>' + esc(showLength(r.w, ui.unit) + ' × ' + showLength(r.d, ui.unit)) + '</small></button>').join('') + '</div>';
@@ -696,6 +723,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     floor().scaleSet = true;
     floor().rooms.forEach(measure);
     floor().columns.forEach(measure);
+    floor().items.forEach(measure);
   }
 
   function changeType(room, type) {
@@ -732,6 +760,9 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     } else if (key === 'floorName') {
       remember();
       floor().name = input.value.trim() || floor().name;
+    } else if (key === 'piece') {
+      remember();
+      item.type = input.value;
     } else if (key === 'entrance') {
       remember();
       if (input.checked) onlyEntrance(item); else delete item.entrance;
@@ -771,6 +802,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
     if (set === 'walls') { if (value === 'auto') delete item.walls; else item.walls = value === 'yes'; }
     if (set === 'size') item.size = Number(value);
     if (set === 'shape') item.shape = value;
+    if (set === 'front') item.front = value;
     draw();
     panel();
   }
@@ -823,7 +855,7 @@ export function createEditor(host, { plan, floorIndex, types, colours, esc, ui, 
   $('edClear').addEventListener('click', () => {
     if (!confirm('Remove every mark on this floor? Undo brings them back.')) return;
     remember();
-    Object.assign(floor(), { rooms: [], columns: [], lines: [], notes: [], entranceQuestion: '' });
+    Object.assign(floor(), { rooms: [], columns: [], lines: [], notes: [], items: [], unsure: [], entranceQuestion: '' });
     select(null);
     draw();
     panel();
