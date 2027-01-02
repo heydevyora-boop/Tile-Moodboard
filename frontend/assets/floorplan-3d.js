@@ -10,6 +10,8 @@ import * as THREE from './vendor/three/three.module.min.js';
 import { OrbitControls } from './vendor/three/OrbitControls.js';
 import { RoomEnvironment } from './vendor/three/RoomEnvironment.js';
 import { RoundedBoxGeometry } from './vendor/three/RoundedBoxGeometry.js';
+import { Reflector } from './vendor/three/Reflector.js';
+import { GLTFExporter } from './vendor/three/exporters/GLTFExporter.js';
 
 const WALL_HEIGHT = 2.8;
 const CUT_HEIGHT = 1.1;
@@ -102,6 +104,8 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     return images.get(id);
   };
 
+  const isGlossy = (id) => !!(id && tiles[id] && /gloss|polish|shin/i.test(String(tiles[id].finish || '')));
+
   /** One material per tile and way of laying it; UVs are in metres. */
   function tileMaterial(id, room, fallback) {
     if (!id || !tiles[id]) return fallback;
@@ -110,7 +114,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
     const pattern = room.pattern || 'straight';
     const key = [id, spacer, grout, pattern].join('|');
     if (materials.has(key)) return materials.get(key);
-    const glossy = /gloss|polish|shin/i.test(String(tiles[id].finish || ''));
+    const glossy = isGlossy(id);
     const material = flat('#d9d0c1', { roughness: glossy ? 0.08 : 0.5, metalness: 0, side: THREE.DoubleSide, envMapIntensity: glossy ? 0.9 : 0.35 });
     materials.set(key, material);
     imageFor(id).then((img) => {
@@ -218,6 +222,21 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
         mat.rotation.x = -Math.PI / 2;
         mat.position.set(mid, 0.004, 0.3);
         wall.add(mat);
+        // A soft light shaft and warm glow, walked-in view only: cheap
+        // (one translucent mesh, no extra render pass) and it would only
+        // clutter the flat dollhouse/top editing views.
+        if (mode === 'walk') {
+          const beamMat = new THREE.MeshBasicMaterial({
+            color: '#fff3d6', transparent: true, opacity: 0.12,
+            blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+          });
+          const beam = new THREE.Mesh(new THREE.ConeGeometry(Math.max(doorW * 0.7, 0.5), hole.y1, 14, 1, true), beamMat);
+          beam.position.set(mid, hole.y1 / 2, 0.6);
+          wall.add(beam);
+          const glow = new THREE.PointLight('#ffe8c2', 3, 6, 2);
+          glow.position.set(mid, hole.y1 - 0.2, 0.5);
+          wall.add(glow);
+        }
       }
       cursor = hole.to;
     }
@@ -417,7 +436,7 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
   function build() {
     if (model) {
       scene.remove(model);
-      model.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+      model.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isReflector) o.dispose(); });
     }
     model = new THREE.Group();
     walls = [];
@@ -435,6 +454,19 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       floor.userData.roomId = room.id;
       group.add(floor);
       box(group, room.w, 0.12, room.d, M.cap, 0, -0.125, 0);
+
+      // A real mirror reflection, blended low over the tile so the pattern
+      // still reads; only for the one focused room -- each reflector is an
+      // extra render pass, too costly to run for every room at once.
+      if (focusId === room.id && isGlossy(room.floorTileId)) {
+        const reflector = new Reflector(new THREE.PlaneGeometry(room.w, room.d), { textureWidth: 512, textureHeight: 512, color: '#9c9488' });
+        reflector.material.transparent = true;
+        reflector.material.opacity = 0.14;
+        reflector.material.depthWrite = false;
+        reflector.rotation.x = -Math.PI / 2;
+        reflector.position.y = 0.003;
+        group.add(reflector);
+      }
 
       if (OUTDOOR.has(room.type)) {
         for (const [bw, bd, x, z] of [[room.w, 0.06, 0, -room.d / 2], [room.w, 0.06, 0, room.d / 2], [0.06, room.d, -room.w / 2, 0], [0.06, room.d, room.w / 2, 0]]) {
@@ -641,6 +673,12 @@ export function createViewer(host, { layout, tiles, textureUrl }) {
       applyGrading();
     },
     getColorGrading() { return { ...grading }; },
+    /** The current floor's model as a binary glTF (.glb) ArrayBuffer. */
+    exportGLB() {
+      return new Promise((resolve, reject) => {
+        new GLTFExporter().parse(model, resolve, reject, { binary: true });
+      });
+    },
     /** An eye-level picture of one space, as the photo render's starting point. */
     async snapshotRoom(id) {
       const before = { mode, focusId };
