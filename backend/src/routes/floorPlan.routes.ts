@@ -65,12 +65,22 @@ async function findPlan(id: string) {
   return row;
 }
 
+/** Photo renders and link requests are extras: without their tables the plan itself must still open. */
+async function extras<T>(query: Promise<T[]>): Promise<T[]> {
+  try {
+    return await query;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'P2021') return [];
+    throw err;
+  }
+}
+
 async function detail(row: Awaited<ReturnType<typeof findPlan>>) {
   const layout = layoutOf(row);
   const [tiles, renders, requests] = await Promise.all([
     floorPlan.tilesFor(layout),
-    prisma.floorPlanRender.findMany({ where: { planId: row.id }, select: { id: true, roomId: true }, orderBy: { createdAt: 'desc' } }),
-    prisma.floorPlanRequest.findMany({ where: { planId: row.id }, orderBy: { createdAt: 'desc' } }),
+    extras(prisma.floorPlanRender.findMany({ where: { planId: row.id }, select: { id: true, roomId: true }, orderBy: { createdAt: 'desc' } })),
+    extras(prisma.floorPlanRequest.findMany({ where: { planId: row.id }, orderBy: { createdAt: 'desc' } })),
   ]);
   return { ...row, layout, tiles, renders, requests };
 }
@@ -88,9 +98,9 @@ router.get('/public/:token', catchAsync(async (req: Request, res: Response) => {
       clientName: row.clientName,
       layout,
       tiles: await floorPlan.tilesFor(layout),
-      renders: await prisma.floorPlanRender.findMany({
+      renders: await extras(prisma.floorPlanRender.findMany({
         where: { planId: row.id }, select: { id: true, roomId: true }, orderBy: { createdAt: 'desc' },
-      }),
+      })),
     },
   });
 }));

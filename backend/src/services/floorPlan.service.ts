@@ -11,6 +11,7 @@
  * own corrections before they are saved.
  */
 
+import { jsonrepair } from 'jsonrepair';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -19,7 +20,8 @@ import { prisma } from '@db/connection';
 import { config } from '@config/index';
 import { AppError } from '@utils/AppError';
 import { isRealImageBuffer } from '@utils/fileSignature';
-import { geminiClient } from '@services/gemini.service';
+import { logger } from '@utils/logger';
+import { geminiClient, GeminiError, type GenerateContentOptions } from '@services/gemini.service';
 import { instructionsFor, referenceImagesFor } from '@services/aiInstruction.service';
 import { fetchReferenceImage } from '@services/libraryMatch.service';
 import { googleDriveClient } from '@services/googleDrive.service';
@@ -371,27 +373,140 @@ function readBox(raw: number[] | undefined): Box | null {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 
+const OPENING_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    wall: { type: 'STRING', enum: [...SIDES] },
+    at: { type: 'NUMBER' },
+    width: { type: 'NUMBER' },
+    entrance: { type: 'BOOLEAN' },
+    swing: { type: 'STRING', enum: ['in', 'out'] },
+    hand: { type: 'STRING', enum: ['left', 'right'] },
+  },
+  required: ['wall', 'at', 'width'],
+};
+
+const BOX_SCHEMA = { type: 'ARRAY', items: { type: 'INTEGER' } };
+
+/** READ_PLAN's JSON, as the schema Gemini has to generate against. */
+const PLAN_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    floors: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          page: { type: 'INTEGER' },
+          name: { type: 'STRING' },
+          wallHeight: { type: 'NUMBER' },
+          wallThickness: { type: 'NUMBER' },
+          ffl: { type: 'NUMBER' },
+          entranceQuestion: { type: 'STRING' },
+          columns: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                shape: { type: 'STRING', enum: [...COLUMN_SHAPES] },
+                box: BOX_SCHEMA,
+                w: { type: 'NUMBER' },
+                d: { type: 'NUMBER' },
+              },
+              required: ['shape', 'box', 'w', 'd'],
+            },
+          },
+          rooms: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                name: { type: 'STRING' },
+                type: { type: 'STRING', enum: [...ROOM_TYPES] },
+                box: BOX_SCHEMA,
+                w: { type: 'NUMBER' },
+                d: { type: 'NUMBER' },
+                dimensionSource: { type: 'STRING', enum: ['written', 'estimated'] },
+                question: { type: 'STRING' },
+                doors: { type: 'ARRAY', items: OPENING_SCHEMA },
+                windows: { type: 'ARRAY', items: OPENING_SCHEMA },
+              },
+              required: ['name', 'type', 'box', 'w', 'd', 'dimensionSource', 'doors', 'windows'],
+            },
+          },
+        },
+        required: ['page', 'name', 'columns', 'rooms'],
+      },
+    },
+  },
+  required: ['floors'],
+};
+
+interface PlanReading { floors?: ReadFloor[] }
+
+/** Broken JSON mended, or null if mending would lose any space or column. */
+export function repairReading(answer: string): PlanReading | null {
+  try {
+    const mended = JSON.parse(jsonrepair(answer));
+    // Text after the JSON comes back as a list with the JSON first.
+    const reading = (Array.isArray(mended) ? mended[0] : mended) as PlanReading;
+    const kept = (reading.floors ?? []).reduce((n, f) => n
+      + [...(f.rooms ?? []), ...(f.columns ?? [])].filter((item) => Array.isArray(item?.box)).length, 0);
+    return kept > 0 && kept === (answer.match(/"box"\s*:/g) ?? []).length ? reading : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The serverless function ends at 60s, so both attempts share this. */
+const READ_BUDGET_MS = 55_000;
+const MIN_ATTEMPT_MS = 15_000;
+
+async function readPlan(prompt: string, options: GenerateContentOptions): Promise<PlanReading> {
+  const deadline = Date.now() + READ_BUDGET_MS;
+  const broken: string[] = [];
+  let responseSchema: object | undefined = PLAN_SCHEMA;
+  let failure: unknown;
+
+  for (let attempt = 1; attempt <= 2 && deadline - Date.now() >= MIN_ATTEMPT_MS; attempt += 1) {
+    try {
+      const result = await geminiClient.generateContent(prompt, {
+        ...options, responseMimeType: 'application/json', responseSchema, timeoutMs: deadline - Date.now(), maxRetries: 0,
+      });
+      try {
+        return JSON.parse(result.text) as PlanReading;
+      } catch (err) {
+        logger.warn(`Floor plan reading ${attempt} was not valid JSON (finishReason=${result.finishReason}, length=${result.text.length}): ${(err as Error).message}`);
+        // A reading cut off by the token limit is missing spaces; never mend it.
+        if (result.finishReason !== 'MAX_TOKENS') broken.push(result.text);
+      }
+    } catch (err) {
+      failure = err;
+      logger.warn(`Floor plan reading ${attempt} failed: ${(err as Error).message}`);
+      // A model that refuses the schema can still read the plan without it.
+      if (err instanceof GeminiError && err.statusCode === 400) responseSchema = undefined;
+    }
+  }
+
+  for (const answer of broken) {
+    const reading = repairReading(answer);
+    if (reading) return reading;
+  }
+  throw failure ?? new GeminiError('The AI could not finish reading this plan. Please try again.', 502, false);
+}
+
 export async function analysePlan(files: PlanFile[], userId?: string, detail?: string): Promise<Layout> {
   const own = await instructionsFor(['floorplan.analyse']);
-  const raw = await geminiClient.generateJSON<{ floors?: ReadFloor[] }>(
+  const raw = await readPlan(
     own ? `${READ_PLAN}\n\nThe studio's own instructions:\n${own}` : READ_PLAN,
     {
       images: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
       temperature: 0.1,
       maxOutputTokens: 65536,
-      // This is a direct extraction task, not one that benefits from
-      // reasoning -- and the model's thinking tokens count against
-      // maxOutputTokens too, invisibly, which was what was actually
-      // truncating the JSON answer mid-way regardless of how high the
-      // token budget was set.
-      thinkingBudget: 0,
       model: PLAN_MODEL,
       feature: 'Floor plan reading',
       detail,
       userId,
-      // One long attempt: the serverless function ends at 60s.
-      timeoutMs: 55_000,
-      maxRetries: 0,
     },
   );
 
